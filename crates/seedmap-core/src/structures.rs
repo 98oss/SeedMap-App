@@ -1,0 +1,260 @@
+use std::ffi::CStr;
+
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::generator::{with_generator, Dimension, GenKey, Generator};
+use crate::{McVersion, Result};
+
+/// Structure types that make sense as map markers. Discriminants are
+/// SeedMap's own stable ids (`enum SmStruct` in the shim), which the shim
+/// maps to cubiomes' enum by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(i32)]
+pub enum StructureKind {
+    DesertPyramid = 1,
+    JungleTemple = 2,
+    SwampHut = 3,
+    Igloo = 4,
+    Village = 5,
+    OceanRuin = 6,
+    Shipwreck = 7,
+    Monument = 8,
+    Mansion = 9,
+    Outpost = 10,
+    RuinedPortal = 11,
+    RuinedPortalNether = 12,
+    AncientCity = 13,
+    BuriedTreasure = 14,
+    Fortress = 18,
+    Bastion = 19,
+    EndCity = 20,
+    TrailRuins = 23,
+    TrialChambers = 24,
+    AbandonedCamp = 25,
+}
+
+impl StructureKind {
+    pub const ALL: [StructureKind; 20] = [
+        StructureKind::Village,
+        StructureKind::DesertPyramid,
+        StructureKind::JungleTemple,
+        StructureKind::SwampHut,
+        StructureKind::Igloo,
+        StructureKind::Outpost,
+        StructureKind::Mansion,
+        StructureKind::Monument,
+        StructureKind::OceanRuin,
+        StructureKind::Shipwreck,
+        StructureKind::BuriedTreasure,
+        StructureKind::RuinedPortal,
+        StructureKind::AncientCity,
+        StructureKind::TrailRuins,
+        StructureKind::TrialChambers,
+        StructureKind::AbandonedCamp,
+        StructureKind::RuinedPortalNether,
+        StructureKind::Fortress,
+        StructureKind::Bastion,
+        StructureKind::EndCity,
+    ];
+
+    pub fn id(self) -> i32 {
+        self as i32
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            StructureKind::DesertPyramid => "Desert Pyramid",
+            StructureKind::JungleTemple => "Jungle Temple",
+            StructureKind::SwampHut => "Swamp Hut",
+            StructureKind::Igloo => "Igloo",
+            StructureKind::Village => "Village",
+            StructureKind::OceanRuin => "Ocean Ruin",
+            StructureKind::Shipwreck => "Shipwreck",
+            StructureKind::Monument => "Ocean Monument",
+            StructureKind::Mansion => "Woodland Mansion",
+            StructureKind::Outpost => "Pillager Outpost",
+            StructureKind::RuinedPortal => "Ruined Portal",
+            StructureKind::RuinedPortalNether => "Ruined Portal (Nether)",
+            StructureKind::AncientCity => "Ancient City",
+            StructureKind::BuriedTreasure => "Buried Treasure",
+            StructureKind::Fortress => "Nether Fortress",
+            StructureKind::Bastion => "Bastion Remnant",
+            StructureKind::EndCity => "End City",
+            StructureKind::TrailRuins => "Trail Ruins",
+            StructureKind::TrialChambers => "Trial Chambers",
+            StructureKind::AbandonedCamp => "Abandoned Camp",
+        }
+    }
+
+    /// cubiomes' internal name, for debugging.
+    pub fn cubiomes_name(self) -> String {
+        let p = unsafe { cubiomes_sys::sm_struct_name(self.id()) };
+        if p.is_null() {
+            return String::new();
+        }
+        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+    }
+
+    pub fn config(self, mc: McVersion) -> Option<StructConfig> {
+        let mut c = cubiomes_sys::SmStructConfig::default();
+        let ok = unsafe { cubiomes_sys::sm_struct_config(self.id(), mc.0, &mut c) } != 0;
+        if !ok || c.region_size <= 0 {
+            return None;
+        }
+        Some(StructConfig {
+            region_chunks: c.region_size,
+            dim: Dimension::from_ffi(c.dim)?,
+        })
+    }
+
+    /// Whether the structure generates in `mc` and in `dim`.
+    pub fn available(self, mc: McVersion, dim: Dimension) -> bool {
+        self.config(mc).is_some_and(|c| c.dim == dim)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct StructConfig {
+    pub region_chunks: i32,
+    pub dim: Dimension,
+}
+
+impl StructConfig {
+    pub fn region_blocks(&self) -> i32 {
+        self.region_chunks * 16
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct StructHit {
+    pub kind: StructureKind,
+    pub x: i32,
+    pub z: i32,
+}
+
+/// Candidate position in a region, ignoring biomes (depends only on the lower 48 seed bits).
+pub fn region_candidate(kind: StructureKind, mc: McVersion, seed: i64, rx: i32, rz: i32) -> Option<(i32, i32)> {
+    let (mut x, mut z) = (0, 0);
+    let ok = unsafe { cubiomes_sys::sm_struct_pos(kind.id(), mc.0, seed as u64, rx, rz, &mut x, &mut z) } != 0;
+    ok.then_some((x, z))
+}
+
+/// Biome/terrain check. `g` must be seeded for the structure's dimension.
+pub fn is_viable(kind: StructureKind, g: &mut Generator, x: i32, z: i32) -> bool {
+    unsafe { cubiomes_sys::sm_struct_viable(kind.id(), g.raw(), x, z) != 0 }
+}
+
+/// The structure generated in region (rx, rz), if any.
+pub fn find_in_region(kind: StructureKind, g: &mut Generator, rx: i32, rz: i32) -> Option<(i32, i32)> {
+    let (x, z) = region_candidate(kind, g.mc(), g.seed(), rx, rz)?;
+    is_viable(kind, g, x, z).then_some((x, z))
+}
+
+/// Inclusive region index ranges overlapping a block rectangle.
+pub fn region_range(cfg: &StructConfig, x0: i32, z0: i32, x1: i32, z1: i32) -> ((i32, i32), (i32, i32)) {
+    let rb = cfg.region_blocks();
+    ((x0.div_euclid(rb), x1.div_euclid(rb)), (z0.div_euclid(rb), z1.div_euclid(rb)))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RectResult {
+    pub hits: Vec<StructHit>,
+    /// True when the area had too many regions and was skipped.
+    pub too_many: bool,
+}
+
+/// All structures of `kind` inside a block rectangle, searched in parallel.
+/// `key.dim` is ignored: the structure's own dimension is used.
+pub fn find_in_rect(
+    key: GenKey,
+    kind: StructureKind,
+    (x0, z0, x1, z1): (i32, i32, i32, i32),
+    max_regions: usize,
+) -> Result<RectResult> {
+    let Some(cfg) = kind.config(key.mc) else {
+        return Ok(RectResult { hits: vec![], too_many: false });
+    };
+    let key = GenKey { dim: cfg.dim, ..key };
+    let ((rx0, rx1), (rz0, rz1)) = region_range(&cfg, x0, z0, x1, z1);
+    let count = (rx1 - rx0 + 1) as usize * (rz1 - rz0 + 1) as usize;
+    if count > max_regions {
+        return Ok(RectResult { hits: vec![], too_many: true });
+    }
+    let rows: Vec<Result<Vec<StructHit>>> = (rz0..=rz1)
+        .into_par_iter()
+        .map(|rz| {
+            with_generator(key, |g| {
+                (rx0..=rx1)
+                    .filter_map(|rx| find_in_region(kind, g, rx, rz))
+                    .filter(|&(x, z)| x >= x0 && x <= x1 && z >= z0 && z <= z1)
+                    .map(|(x, z)| StructHit { kind, x, z })
+                    .collect()
+            })
+        })
+        .collect();
+    let mut hits = Vec::new();
+    for r in rows {
+        hits.extend(r?);
+    }
+    Ok(RectResult { hits, too_many: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_map_to_the_right_cubiomes_structures() {
+        let expect = [
+            (StructureKind::DesertPyramid, "desert_pyramid"),
+            (StructureKind::JungleTemple, "jungle_pyramid"),
+            (StructureKind::SwampHut, "swamp_hut"),
+            (StructureKind::Igloo, "igloo"),
+            (StructureKind::Village, "village"),
+            (StructureKind::OceanRuin, "ocean_ruin"),
+            (StructureKind::Shipwreck, "shipwreck"),
+            (StructureKind::Monument, "monument"),
+            (StructureKind::Mansion, "mansion"),
+            (StructureKind::Outpost, "pillager_outpost"),
+            (StructureKind::RuinedPortal, "ruined_portal"),
+            (StructureKind::RuinedPortalNether, "ruined_portal_nether"),
+            (StructureKind::AncientCity, "ancient_city"),
+            (StructureKind::BuriedTreasure, "buried_treasure"),
+            (StructureKind::Fortress, "fortress"),
+            (StructureKind::Bastion, "bastion_remnant"),
+            (StructureKind::EndCity, "end_city"),
+            (StructureKind::TrailRuins, "trail_ruins"),
+            (StructureKind::TrialChambers, "trial_chambers"),
+            (StructureKind::AbandonedCamp, "abandoned_camp"),
+        ];
+        assert_eq!(expect.len(), StructureKind::ALL.len());
+        for (k, name) in expect {
+            assert_eq!(k.cubiomes_name(), name, "{k:?}");
+        }
+    }
+
+    #[test]
+    fn availability() {
+        let new = McVersion::newest();
+        let old = McVersion::parse("1.12").unwrap();
+        assert!(StructureKind::TrialChambers.available(new, Dimension::Overworld));
+        assert!(!StructureKind::TrialChambers.available(old, Dimension::Overworld));
+        assert!(StructureKind::Fortress.available(new, Dimension::Nether));
+        assert!(StructureKind::EndCity.available(new, Dimension::End));
+        assert!(!StructureKind::Village.available(new, Dimension::Nether));
+        assert!(StructureKind::AbandonedCamp.available(new, Dimension::Overworld));
+        assert!(!StructureKind::AbandonedCamp.available(McVersion::parse("26.2").unwrap(), Dimension::Overworld));
+    }
+
+    #[test]
+    fn finds_villages() {
+        for v in ["1.7", "1.12", "1.16", "1.18", "1.21.4", "1.21.11", "26.1", "26.4"] {
+            let key = GenKey { mc: McVersion::parse(v).unwrap(), large_biomes: false, dim: Dimension::Overworld, seed: 1234 };
+            let r = find_in_rect(key, StructureKind::Village, (-5000, -5000, 5000, 5000), 10_000).unwrap();
+            assert!(!r.too_many);
+            assert!(r.hits.len() > 5, "{v}: only {} villages", r.hits.len());
+        }
+    }
+}

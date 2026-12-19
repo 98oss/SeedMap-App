@@ -1,0 +1,23 @@
+[package]
+name = "seedmap-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SeedMap desktop app"
+
+[lib]
+name = "seedmap_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+seedmap-core.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+lru = "0.12"
+anyhow = "1"

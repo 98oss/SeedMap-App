@@ -1,0 +1,8 @@
+/target
+node_modules/
+/dist
+*.png
+!src-tauri/icons/*.png
+!src/assets/**/*.png
+!public/*.png
+!src-tauri/app-icon.png

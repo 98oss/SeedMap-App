@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-void: #15181c;
+  --color-deepslate: #22262c;
+  --color-slab: #2a2f36;
+  --color-stone: #363b43;
+  --color-cobble: #4a505a;
+  --color-bone: #e7e2d6;
+  --color-ash: #9aa1aa;
+  --color-lapis: #4a6cf0;
+  --color-lapis-hi: #6f8cff;
+  --color-glow: #f2b84b;
+  --color-redstone: #e5534b;
+}
+
+:root {
+  color-scheme: dark;
+  font-family: var(--font-sans);
+  font-optical-sizing: auto;
+  background: var(--color-void);
+  color: var(--color-bone);
+  -webkit-font-smoothing: antialiased;
+}
+
+html, body, #root { height: 100%; margin: 0; overflow: hidden; }
+
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* The seed is the world's name: set it like a chart cartouche. */
+.seed-title {
+  font-variation-settings: "wdth" 100;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+  line-height: 1.02;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+@layer base {
+:focus-visible { outline: 2px solid var(--color-lapis-hi); outline-offset: 2px; }
+
+input, select, button, textarea { font: inherit; color: inherit; }
+
+}
+
+@layer components {
+.field {
+  background: var(--color-void);
+  border: 1px solid var(--color-stone);
+  border-radius: 8px;
+  padding: 0.45rem 0.6rem;
+  width: 100%;
+  min-width: 0;
+}
+.field:hover { border-color: var(--color-cobble); }
+.field:focus { outline: none; border-color: var(--color-lapis); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-lapis) 25%, transparent); }
+select.field { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--color-ash) 50%), linear-gradient(135deg, var(--color-ash) 50%, transparent 50%); background-position: calc(100% - 14px) 52%, calc(100% - 9px) 52%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 1.6rem; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+  border-radius: 8px; padding: 0.45rem 0.8rem; font-weight: 560;
+  border: 1px solid var(--color-stone); background: var(--color-slab);
+  transition: background-color 120ms, border-color 120ms;
+}
+.btn:hover { background: var(--color-stone); }
+.btn:disabled { opacity: 0.45; pointer-events: none; }
+.btn-primary { background: var(--color-lapis); border-color: var(--color-lapis); color: #fff; }
+.btn-primary:hover { background: var(--color-lapis-hi); }
+.btn-danger { background: color-mix(in srgb, var(--color-redstone) 18%, var(--color-slab)); border-color: color-mix(in srgb, var(--color-redstone) 50%, transparent); }
+
+.seg { display: flex; padding: 3px; gap: 3px; background: var(--color-void); border: 1px solid var(--color-stone); border-radius: 10px; }
+.seg > button { flex: 1; border-radius: 7px; padding: 0.35rem 0.4rem; color: var(--color-ash); font-weight: 540; }
+.seg > button:hover { color: var(--color-bone); }
+.seg > button[aria-pressed="true"] { background: var(--color-stone); color: var(--color-bone); }
+
+}
+
+/* Panel scroll */
+.panel-scroll { scrollbar-width: thin; scrollbar-color: var(--color-stone) transparent; }
+
+/* ---------- Leaflet ---------- */
+.leaflet-container { background: var(--color-void); font-family: var(--font-sans); cursor: crosshair; }
+.leaflet-container.leaflet-grab { cursor: crosshair; }
+.leaflet-dragging .leaflet-container, .leaflet-container.leaflet-dragging { cursor: grabbing; }
+.leaflet-tile { image-rendering: pixelated; }
+.leaflet-tile-container img { outline: 1px solid transparent; }
+
+.sm-marker {
+  width: 22px; height: 22px; border-radius: 999px;
+  display: grid; place-items: center;
+  background: var(--c);
+  box-shadow: 0 0 0 1.5px rgba(10, 12, 15, 0.85), 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: transform 100ms;
+}
+.sm-marker:hover { transform: scale(1.18); }
+.sm-swatch { width: 18px; height: 18px; border-radius: 999px; display: inline-grid; place-items: center; background: var(--c); flex: none; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+
+.leaflet-popup-content-wrapper {
+  background: var(--color-deepslate); color: var(--color-bone);
+  border: 1px solid var(--color-stone); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+.leaflet-popup-tip { background: var(--color-deepslate); border: 1px solid var(--color-stone); }
+.leaflet-popup-content { margin: 10px 12px; font-size: 13px; line-height: 1.4; }
+.leaflet-container a.leaflet-popup-close-button { color: var(--color-ash); }
+
+.search-pin {
+  width: 14px; height: 14px; border-radius: 4px; transform: rotate(45deg);
+  background: var(--color-glow); box-shadow: 0 0 0 2px rgba(10,12,15,.85);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+  .leaflet-zoom-anim .leaflet-zoom-animated { transition: none !important; }
+}

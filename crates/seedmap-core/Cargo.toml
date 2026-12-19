@@ -1,0 +1,13 @@
+[package]
+name = "seedmap-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Safe Minecraft seed map logic (biomes, structures, rendering, search) built on cubiomes"
+
+[dependencies]
+cubiomes-sys.workspace = true
+rayon.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+png.workspace = true

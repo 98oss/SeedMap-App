@@ -1,0 +1,3 @@
+[submodule "crates/cubiomes-sys/vendor/cubiomes"]
+	path = crates/cubiomes-sys/vendor/cubiomes
+	url = https://github.com/xpple/cubiomes

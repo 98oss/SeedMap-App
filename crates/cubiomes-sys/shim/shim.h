@@ -1,0 +1,67 @@
+/* Thin, layout-stable C API over cubiomes for Rust FFI.
+ * Rust only sees opaque pointers and plain scalar types. */
+#ifndef SEEDMAP_SHIM_H
+#define SEEDMAP_SHIM_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct SmGen SmGen;
+
+/* SeedMap's own, stable structure ids. The shim translates them to cubiomes'
+ * enum by name, so upstream renumbering can never silently break markers. */
+enum SmStruct {
+    SM_DESERT_PYRAMID = 1, SM_JUNGLE_TEMPLE = 2, SM_SWAMP_HUT = 3, SM_IGLOO = 4,
+    SM_VILLAGE = 5, SM_OCEAN_RUIN = 6, SM_SHIPWRECK = 7, SM_MONUMENT = 8,
+    SM_MANSION = 9, SM_OUTPOST = 10, SM_RUINED_PORTAL = 11, SM_RUINED_PORTAL_N = 12,
+    SM_ANCIENT_CITY = 13, SM_TREASURE = 14, SM_FORTRESS = 18, SM_BASTION = 19,
+    SM_END_CITY = 20, SM_TRAIL_RUINS = 23, SM_TRIAL_CHAMBERS = 24, SM_ABANDONED_CAMP = 25,
+};
+
+typedef struct SmStructConfig {
+    int32_t salt;
+    int32_t region_size;
+    int32_t chunk_range;
+    int32_t struct_type;
+    int32_t dim;
+    float rarity;
+} SmStructConfig;
+
+SmGen *sm_gen_new(int mc, uint32_t flags);
+void sm_gen_free(SmGen *g);
+void sm_gen_apply_seed(SmGen *g, int dim, uint64_t seed);
+int sm_gen_mc(const SmGen *g);
+int sm_gen_dim(const SmGen *g);
+uint64_t sm_gen_seed(const SmGen *g);
+
+/* Buffer length (ints) that genBiomes needs for a 2D area at the given scale. */
+size_t sm_gen_min_cache_size(const SmGen *g, int scale, int w, int h);
+/* Writes w*h biome ids (row-major, z rows) into the first w*h entries of out.
+ * out must hold at least sm_gen_min_cache_size(...) ints. Returns 0 on success. */
+int sm_gen_biomes(const SmGen *g, int scale, int x, int z, int w, int h, int y, int *out);
+int sm_get_biome_at(const SmGen *g, int scale, int x, int y, int z);
+/* Approximate surface height at 1:4 scale (overworld 1.18+, End). Returns 0 on success. */
+int sm_gen_heights(const SmGen *g, int x, int z, int w, int h, float *out_y);
+
+int sm_struct_config(int stype, int mc, SmStructConfig *out);
+int sm_struct_pos(int stype, int mc, uint64_t seed, int reg_x, int reg_z, int *out_x, int *out_z);
+/* Full viability check (biome + terrain heuristics). g must have the right dim/seed applied. */
+int sm_struct_viable(int stype, SmGen *g, int block_x, int block_z);
+
+/* Overworld generator required. Writes up to max positions; returns count written. */
+int sm_strongholds(SmGen *g, int max, int *out_x, int *out_z);
+/* Overworld generator required. exact=1 uses the slow accurate search. */
+void sm_spawn(const SmGen *g, int exact, int *out_x, int *out_z);
+int sm_is_slime_chunk(uint64_t seed, int chunk_x, int chunk_z);
+
+void sm_biome_colors(unsigned char out[768]);
+const char *sm_biome_name(int mc, int id);
+const char *sm_struct_name(int stype);
+const char *sm_mc_name(int mc);
+int sm_str_to_mc(const char *s);
+int sm_biome_exists(int mc, int id);
+int sm_biome_dimension(int id);
+int sm_mc_newest(void);
+/* All structure functions take SmStruct ids. */
+
+#endif
