@@ -248,6 +248,20 @@ mod tests {
         assert!(!StructureKind::AbandonedCamp.available(McVersion::parse("26.2").unwrap(), Dimension::Overworld));
     }
 
+    /// A view of ~560 × 560 chunks (the map's zoom -2) must stay quick to scan.
+    #[test]
+    fn finds_buried_treasure_over_a_wide_view() {
+        for v in ["1.16", "1.21.11", "26.4"] {
+            let key = GenKey { mc: McVersion::parse(v).unwrap(), large_biomes: false, dim: Dimension::Overworld, seed: 1234 };
+            let t = std::time::Instant::now();
+            let r = find_in_rect(key, StructureKind::BuriedTreasure, (-4500, -4500, 4500, 4500), 400_000).unwrap();
+            assert!(!r.too_many);
+            assert!(!r.hits.is_empty(), "{v}: no buried treasure");
+            assert!(r.hits.iter().all(|h| h.x.rem_euclid(16) == 9 && h.z.rem_euclid(16) == 9), "{v}: chest not at chunk 9,9");
+            eprintln!("{v}: {} buried treasure in {:?}", r.hits.len(), t.elapsed());
+        }
+    }
+
     #[test]
     fn finds_villages() {
         for v in ["1.7", "1.12", "1.16", "1.18", "1.21.4", "1.21.11", "26.1", "26.4"] {

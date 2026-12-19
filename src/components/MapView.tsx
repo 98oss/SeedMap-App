@@ -53,6 +53,8 @@ const toLatLng = (x: number, z: number) => L.latLng(-z, x);
 
 /** Above this many regions in view a structure type is hidden ("zoom in"). */
 const CLIENT_REGION_LIMIT = 2500;
+/** Buried treasure uses a one-chunk grid; the backend rules most chunks out cheaply. */
+const CLIENT_CHUNK_LIMIT = 300_000;
 const SLIME_MIN_ZOOM = -3;
 
 /** Zoom Go to uses at least, so the pinned block is easy to see. */
@@ -640,7 +642,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     for (const t of p.structureTypes) {
       if (t.dim !== p.world.dim || !p.layers.includes(t.kind)) continue;
       const regions = ((rect.x1 - rect.x0) / t.regionBlocks + 1) * ((rect.z1 - rect.z0) / t.regionBlocks + 1);
-      if (regions > CLIENT_REGION_LIMIT) status[t.kind] = "zoom";
+      if (regions > (t.regionBlocks <= 16 ? CLIENT_CHUNK_LIMIT : CLIENT_REGION_LIMIT)) status[t.kind] = "zoom";
       else ask.push(t.kind);
     }
     const seq = ++fetchSeq.current;

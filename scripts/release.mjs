@@ -23,6 +23,16 @@ if (git("tag", "--list", tag)) {
   process.exit(1);
 }
 
+// The tag is what gets built, so code that isn't committed yet would be left out
+// of the release while its notes still describe it. Only the notes may be pending.
+const pending = git("status", "--porcelain", "--untracked-files=all")
+  .split("\n")
+  .filter((l) => l && !l.endsWith("RELEASE_NOTES.md") && !l.endsWith("tsconfig.tsbuildinfo"));
+if (pending.length > 0) {
+  console.error(`Commit these first, or they won't be in ${tag}:\n${pending.map((l) => `  ${l}`).join("\n")}`);
+  process.exit(1);
+}
+
 const conf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 if (!newer(version, conf.version)) {
   console.error(`${version} isn't newer than the current version ${conf.version}; the updater only offers newer versions.`);

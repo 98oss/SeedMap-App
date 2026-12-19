@@ -166,6 +166,9 @@ pub struct KindResult {
 }
 
 const MAX_REGIONS_PER_KIND: usize = 6000;
+/// Buried treasure sits on a one-chunk grid, so it needs far more cells for the same view.
+/// A chunk is ruled out by a cheap random roll 99% of the time, so this many stays fast.
+const MAX_CHUNKS_PER_KIND: usize = 320_000;
 
 #[tauri::command]
 pub async fn get_structures(
@@ -192,21 +195,34 @@ fn structures_for(regions: &RegionCache, key: GenKey, kind: StructureKind, r: Re
     }
     let ((rx0, rx1), (rz0, rz1)) = structures::region_range(&cfg, r.x0, r.z0, r.x1, r.z1);
     let count = (rx1 - rx0 + 1) as usize * (rz1 - rz0 + 1) as usize;
-    if count > MAX_REGIONS_PER_KIND {
+    let per_chunk = cfg.region_chunks == 1;
+    if count > if per_chunk { MAX_CHUNKS_PER_KIND } else { MAX_REGIONS_PER_KIND } {
         return empty(true);
     }
+    // Per-chunk structures: keep only chunks that pass the roll, so the cache holds
+    // the ~1% that need a biome check instead of every chunk in view.
+    let cells: Vec<(i32, i32)> = if per_chunk {
+        (rz0..=rz1)
+            .into_par_iter()
+            .flat_map_iter(|rz| {
+                (rx0..=rx1)
+                    .filter(move |&rx| structures::region_candidate(kind, key.mc, key.seed, rx, rz).is_some())
+                    .map(move |rx| (rx, rz))
+            })
+            .collect()
+    } else {
+        (rz0..=rz1).flat_map(|rz| (rx0..=rx1).map(move |rx| (rx, rz))).collect()
+    };
     let rk = |rx, rz| (key.mc.0, key.large_biomes, key.seed, kind, rx, rz);
     let mut found: Vec<(i32, i32)> = Vec::new();
     let mut todo: Vec<(i32, i32)> = Vec::new();
     {
         let mut cache = regions.lock().unwrap();
-        for rz in rz0..=rz1 {
-            for rx in rx0..=rx1 {
-                match cache.get(&rk(rx, rz)) {
-                    Some(Some(p)) => found.push(*p),
-                    Some(None) => {}
-                    None => todo.push((rx, rz)),
-                }
+        for &(rx, rz) in &cells {
+            match cache.get(&rk(rx, rz)) {
+                Some(Some(p)) => found.push(*p),
+                Some(None) => {}
+                None => todo.push((rx, rz)),
             }
         }
     }
