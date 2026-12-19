@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "cubiomes-sys"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cc",
 ]
@@ -2777,7 +2777,7 @@ dependencies = [
 
 [[package]]
 name = "seedmap-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "lru",
@@ -2795,7 +2795,7 @@ dependencies = [
 
 [[package]]
 name = "seedmap-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rayon",
  "seedmap-core",
@@ -2805,7 +2805,7 @@ dependencies = [
 
 [[package]]
 name = "seedmap-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cubiomes-sys",
  "png 0.17.16",
@@ -2816,7 +2816,7 @@ dependencies = [
 
 [[package]]
 name = "seedmap-world"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fastnbt",
  "flate2",
