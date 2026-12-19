@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Copy, Dices, ImageDown } from "lucide-react";
+import { Copy, Dices, ImageDown, SquareCheckBig } from "lucide-react";
 import type { Dim, StructureKind, StructureTypeInfo, VersionInfo } from "../lib/api";
 import { MarkerSwatch } from "../lib/structures";
 import { Field, Section, Segmented, Toggle } from "./controls";
@@ -18,6 +18,7 @@ interface Props {
   applySeedText(text: string): void;
   randomSeed(): void;
   exportView(): void;
+  startMarking(): void;
   exporting: boolean;
   notify(msg: string): void;
 }
@@ -169,6 +170,21 @@ export function WorldPanel(p: Props) {
             ))}
           </div>
         )}
+      </Section>
+
+      <Section title="Searched areas">
+        <p className="mb-2 text-[13px] text-ash">Tick off chunks you've already checked in game. They're saved for this seed and dimension.</p>
+        <div className="-mx-2 flex flex-col">
+          <Toggle
+            leading={<span className="sm-hatch h-[18px] w-[18px] flex-none rounded-[4px] border-2 border-bone/80" />}
+            checked={s.searched}
+            onChange={(searched) => update({ searched })}
+            label="Show searched areas"
+          />
+        </div>
+        <button className="btn mt-2 w-full" onClick={p.startMarking}>
+          <SquareCheckBig size={15} /> Mark searched areas
+        </button>
       </Section>
 
       <Section title="Export">

@@ -1,14 +1,21 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import L from "leaflet";
-import { Crosshair, Minus, Plus } from "lucide-react";
+import { Copy, Crosshair, MapPin, Minus, Plus, Square, SquareCheckBig, Undo2, X } from "lucide-react";
 import {
   api, biomeTileUrl, exploredTileUrl, fmt, playerName, slimeTileUrl, terrainTileUrl,
   type BiomeInfo, type Rect, type StructureKind, type StructureTypeInfo, type World, type WorldInfo,
 } from "../lib/api";
 import { markerHtml, type MarkerKind } from "../lib/structures";
+import { save } from "../lib/persist";
+import { BRUSHES, SearchedAreas, searchedLayer, type Brush } from "../lib/searched";
+import { Segmented } from "./controls";
 
 export interface MapHandle {
   goTo(x: number, z: number, zoom?: number): void;
+  /** Drop the pin on block (x, z) and center the map on it. */
+  pinAt(x: number, z: number): void;
+  /** Turn on the tool for ticking off searched chunks. */
+  startMarking(): void;
   rect(): Rect;
   center(): { x: number; z: number };
 }
@@ -36,6 +43,7 @@ interface Props {
   showTerrain: boolean;
   showExplored: boolean;
   showPlayers: boolean;
+  showSearched: boolean;
   onStatus(status: LayerStatus): void;
   onNotify(msg: string): void;
 }
@@ -46,6 +54,32 @@ const toLatLng = (x: number, z: number) => L.latLng(-z, x);
 /** Above this many regions in view a structure type is hidden ("zoom in"). */
 const CLIENT_REGION_LIMIT = 2500;
 const SLIME_MIN_ZOOM = -3;
+
+/** Zoom Go to uses at least, so the pinned block is easy to see. */
+const PIN_MIN_ZOOM = -1;
+
+type Block = { x: number; z: number };
+/** One chunk's state before a stroke changed it, so the stroke can be undone. */
+type Change = { cx: number; cz: number; was: boolean };
+const UNDO_LIMIT = 100;
+
+function loadSearched(key: string) {
+  try {
+    return SearchedAreas.parse(JSON.parse(localStorage.getItem(`seedmap:${key}`) ?? "null"));
+  } catch {
+    return new SearchedAreas();
+  }
+}
+const blockAt = (ll: L.LatLng): Block => ({ x: Math.floor(ll.lng), z: Math.floor(-ll.lat) });
+
+/** A teardrop whose tip sits on the block, so it reads differently from the round markers. */
+const PIN_ICON = L.divIcon({
+  className: "",
+  html: `<div class="sm-pin"><svg width="26" height="34" viewBox="0 0 26 34" aria-hidden="true"><path d="M13 1.5C6.6 1.5 1.5 6.5 1.5 12.8 1.5 21.3 13 32.5 13 32.5S24.5 21.3 24.5 12.8C24.5 6.5 19.4 1.5 13 1.5Z" fill="#4a6cf0" stroke="#e7e2d6" stroke-width="2"/><circle cx="13" cy="12.6" r="4.2" fill="#e7e2d6"/></svg></div>`,
+  iconSize: [26, 34],
+  iconAnchor: [13, 33],
+  popupAnchor: [0, -30],
+});
 
 export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   const el = useRef<HTMLDivElement>(null);
@@ -58,6 +92,8 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   const exploredLayer = useRef<L.TileLayer | null>(null);
   const playerLayer = useRef<L.LayerGroup | null>(null);
   const markers = useRef(new Map<string, L.Marker>());
+  const pinMarker = useRef<L.Marker | null>(null);
+  const pinBlock = useRef<L.Rectangle | null>(null);
   const fetchSeq = useRef(0);
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -66,11 +102,36 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   const [biome, setBiome] = useState<{ id: number; name: string } | null>(null);
   const [zoom, setZoom] = useState(-2);
   const [goto, setGoto] = useState("");
+  const [pin, setPin] = useState<Block | null>(null);
+  const [pinBiome, setPinBiome] = useState<{ id: number; name: string } | null>(null);
+  const pinRef = useRef(pin);
+  pinRef.current = pin;
+
+  // Searched areas: chunks the player has ticked off, saved per seed and dimension.
+  const searched = useRef(new SearchedAreas());
+  const searchedTiles = useRef<ReturnType<typeof searchedLayer> | null>(null);
+  const undoStack = useRef<Change[][]>([]);
+  const [searchedCount, setSearchedCount] = useState(0);
+  const [undoCount, setUndoCount] = useState(0);
+  const [marking, setMarking] = useState(false);
+  const [brush, setBrush] = useState<Brush>(() => {
+    const b = localStorage.getItem("seedmap:markBrush");
+    return b && b in BRUSHES ? (b as Brush) : "chunk";
+  });
+  const [erasing, setErasing] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const markRef = useRef({ marking, brush, erasing });
+  markRef.current = { marking, brush, erasing };
+  const searchedKey = `searched:${props.world.seed}:${props.world.dim}`;
+  const searchedKeyRef = useRef(searchedKey);
+  searchedKeyRef.current = searchedKey;
 
   useImperativeHandle(ref, () => ({
     goTo(x, z, zoomLevel) {
       map.current?.setView(toLatLng(x, z), zoomLevel ?? map.current.getZoom());
     },
+    pinAt: dropPinAndCenter,
+    startMarking: () => setMarking(true),
     rect: () => viewRect(0),
     center() {
       const c = map.current!.getCenter();
@@ -113,6 +174,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     structLayer.current = L.layerGroup().addTo(m);
     specialLayer.current = L.layerGroup().addTo(m);
     playerLayer.current = L.layerGroup().addTo(m);
+    searchedTiles.current = searchedLayer(() => searched.current);
 
     let timer: number | undefined;
     const schedule = () => {
@@ -146,6 +208,23 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       lookup();
     });
     m.on("mouseout", () => setCursor(null));
+
+    // Clicking the map drops the pin there, unless the click is only closing a popup.
+    let popupOpen = false;
+    let closingPopup = false;
+    m.on("popupopen", () => (popupOpen = true));
+    m.on("popupclose", () => (popupOpen = false));
+    m.on("mousedown", () => (closingPopup = popupOpen));
+    m.on("click", (e: L.LeafletMouseEvent) => {
+      if (markRef.current.marking) return;
+      if (closingPopup) {
+        closingPopup = false;
+        return;
+      }
+      const b = blockAt(e.latlng);
+      setPin(b);
+      setGoto(`${b.x} ${b.z}`);
+    });
 
     return () => {
       window.clearTimeout(timer);
@@ -205,6 +284,277 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     }
   }, [savedId, world.dim, showPlayers]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---------- pin ----------
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (!pin) {
+      pinMarker.current?.remove();
+      pinBlock.current?.remove();
+      pinMarker.current = null;
+      pinBlock.current = null;
+      return;
+    }
+    const tip = toLatLng(pin.x + 0.5, pin.z + 0.5);
+    const cell = L.latLngBounds(toLatLng(pin.x, pin.z), toLatLng(pin.x + 1, pin.z + 1));
+    if (!pinMarker.current) {
+      // Outline of the exact block; too small to see until you zoom in.
+      pinBlock.current = L.rectangle(cell, {
+        color: "#e7e2d6", weight: 1.5, fill: true, fillColor: "#4a6cf0", fillOpacity: 0.35, interactive: false,
+      }).addTo(m);
+      const mk = L.marker(tip, { icon: PIN_ICON, draggable: true, autoPan: true, zIndexOffset: 2000, keyboard: false, title: "Pinned spot. Drag to move." });
+      mk.on("dragend", () => {
+        const b = blockAt(mk.getLatLng());
+        setPin(b);
+        setGoto(`${b.x} ${b.z}`);
+      });
+      mk.bindPopup(() => {
+        const cur = pinRef.current ?? pin;
+        const remove = document.createElement("button");
+        remove.className = "btn text-[12px] py-1";
+        remove.textContent = "Remove pin";
+        remove.onclick = () => setPin(null);
+        return popupContent("Pinned spot", cur.x, cur.z, [remove]);
+      }, { closeButton: false });
+      pinMarker.current = mk.addTo(m);
+    } else {
+      pinMarker.current.setLatLng(tip);
+      pinBlock.current?.setBounds(cell);
+    }
+  }, [pin?.x, pin?.z]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Biome under the pin, for the current world and layer.
+  useEffect(() => {
+    if (!pin) {
+      setPinBiome(null);
+      return;
+    }
+    let alive = true;
+    api.biomeAt(world, pin.x, pin.z, y)
+      .then((b) => alive && setPinBiome(b))
+      .catch(() => alive && setPinBiome(null));
+    return () => {
+      alive = false;
+    };
+  }, [pin?.x, pin?.z, worldKey, y]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- searched areas ----------
+  useEffect(() => {
+    searched.current = loadSearched(searchedKey);
+    undoStack.current = [];
+    setUndoCount(0);
+    setSearchedCount(searched.current.count);
+    setConfirmClear(false);
+    searchedTiles.current?.refresh();
+  }, [searchedKey]);
+
+  useEffect(() => {
+    const m = map.current;
+    const layer = searchedTiles.current?.layer;
+    if (!m || !layer) return;
+    const want = props.showSearched || marking;
+    if (want && !m.hasLayer(layer)) layer.addTo(m);
+    if (!want && m.hasLayer(layer)) layer.remove();
+  }, [props.showSearched, marking]);
+
+  useEffect(() => localStorage.setItem("seedmap:markBrush", brush), [brush]);
+
+  /** Set chunks on or off, recording what changed. Returns the changes. */
+  function applyChunks(cx0: number, cz0: number, cx1: number, cz1: number, on: boolean, into: Change[]) {
+    const s = searched.current;
+    for (let cz = cz0; cz < cz1; cz++) for (let cx = cx0; cx < cx1; cx++) if (s.set(cx, cz, on)) into.push({ cx, cz, was: !on });
+    searchedTiles.current?.refresh({ x0: cx0 * 16, z0: cz0 * 16, x1: cx1 * 16, z1: cz1 * 16 });
+    setSearchedCount(s.count);
+  }
+
+  function commit(changes: Change[]) {
+    if (changes.length === 0) return;
+    undoStack.current.push(changes);
+    if (undoStack.current.length > UNDO_LIMIT) undoStack.current.shift();
+    setUndoCount(undoStack.current.length);
+    save(searchedKeyRef.current, searched.current.serialize());
+  }
+
+  function undo() {
+    const changes = undoStack.current.pop();
+    if (!changes) return;
+    const s = searched.current;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const c of changes) {
+      s.set(c.cx, c.cz, c.was);
+      x0 = Math.min(x0, c.cx); z0 = Math.min(z0, c.cz); x1 = Math.max(x1, c.cx + 1); z1 = Math.max(z1, c.cz + 1);
+    }
+    searchedTiles.current?.refresh({ x0: x0 * 16, z0: z0 * 16, x1: x1 * 16, z1: z1 * 16 });
+    setSearchedCount(s.count);
+    setUndoCount(undoStack.current.length);
+    save(searchedKeyRef.current, s.serialize());
+  }
+
+  function clearSearched() {
+    const changes: Change[] = [];
+    for (const [cx, cz] of searched.current.all()) {
+      searched.current.set(cx, cz, false);
+      changes.push({ cx, cz, was: true });
+    }
+    searchedTiles.current?.refresh();
+    setSearchedCount(0);
+    setConfirmClear(false);
+    commit(changes);
+    props.onNotify(`Cleared ${fmt.format(changes.length)} searched chunk${changes.length === 1 ? "" : "s"}. Undo brings them back.`);
+  }
+
+  function toggleChunk(cx: number, cz: number) {
+    const changes: Change[] = [];
+    applyChunks(cx, cz, cx + 1, cz + 1, !searched.current.has(cx, cz), changes);
+    commit(changes);
+  }
+
+  // Mark mode: drag paints cells, right-drag or Erase removes them, Space pans.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !marking) return;
+    const box = m.getContainer();
+    m.closePopup();
+    m.dragging.disable();
+    box.classList.add("sm-marking");
+
+    let stroke: Change[] | null = null;
+    let on = true;
+    let last: Block | null = null;
+    let panning = false;
+    const done = new Set<string>();
+    let hover: L.Rectangle | null = null;
+
+    const cellOf = (b: Block) => {
+      const size = BRUSHES[markRef.current.brush].blocks;
+      return { x: Math.floor(b.x / size) * size, z: Math.floor(b.z / size) * size, size };
+    };
+    const showHover = (b: Block | null, erase: boolean) => {
+      if (!b || panning) {
+        hover?.remove();
+        hover = null;
+        return;
+      }
+      const c = cellOf(b);
+      const bounds = L.latLngBounds(toLatLng(c.x, c.z), toLatLng(c.x + c.size, c.z + c.size));
+      const color = erase ? "#e5534b" : "#e7e2d6";
+      if (!hover) hover = L.rectangle(bounds, { weight: 1.5, dashArray: "4 3", fillOpacity: 0.12, interactive: false }).addTo(m);
+      hover.setBounds(bounds);
+      hover.setStyle({ color, fillColor: color });
+    };
+    const paintCell = (b: Block) => {
+      const c = cellOf(b);
+      const key = `${c.x},${c.z},${c.size}`;
+      if (done.has(key) || !stroke) return;
+      done.add(key);
+      applyChunks(c.x / 16, c.z / 16, (c.x + c.size) / 16, (c.z + c.size) / 16, on, stroke);
+    };
+    // Fill the gaps between pointer events so a fast drag leaves no holes.
+    const paintTo = (b: Block) => {
+      if (last) {
+        const step = BRUSHES[markRef.current.brush].blocks / 2;
+        const n = Math.ceil(Math.max(Math.abs(b.x - last.x), Math.abs(b.z - last.z)) / step);
+        for (let i = 1; i < n; i++) paintCell({ x: Math.floor(last.x + ((b.x - last.x) * i) / n), z: Math.floor(last.z + ((b.z - last.z) * i) / n) });
+      }
+      paintCell(b);
+      last = b;
+    };
+    const blockOf = (e: PointerEvent) => blockAt(m.mouseEventToLatLng(e as unknown as MouseEvent));
+
+    const onDown = (e: PointerEvent) => {
+      if (panning || (e.button !== 0 && e.button !== 2)) return;
+      e.preventDefault();
+      try {
+        box.setPointerCapture(e.pointerId); // keep painting if the drag leaves the map
+      } catch {
+        /* pointer already gone */
+      }
+      on = e.button === 0 && !markRef.current.erasing;
+      stroke = [];
+      done.clear();
+      last = null;
+      const b = blockOf(e);
+      showHover(b, !on);
+      paintTo(b);
+    };
+    const onMove = (e: PointerEvent) => {
+      const b = blockOf(e);
+      showHover(b, stroke ? !on : markRef.current.erasing);
+      if (stroke) paintTo(b);
+    };
+    const onUp = () => {
+      if (!stroke) return;
+      commit(stroke);
+      stroke = null;
+    };
+    const onLeave = () => {
+      if (!stroke) showHover(null, false);
+    };
+    const onContext = (e: Event) => e.preventDefault();
+    const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMarking(false);
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing(e)) {
+        e.preventDefault();
+        undo();
+      } else if (e.key === " " && !typing(e)) {
+        e.preventDefault();
+        if (panning || stroke) return;
+        panning = true;
+        showHover(null, false);
+        box.classList.remove("sm-marking");
+        m.dragging.enable();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== " " || !panning) return;
+      e.preventDefault();
+      panning = false;
+      m.dragging.disable();
+      box.classList.add("sm-marking");
+    };
+
+    box.addEventListener("pointerdown", onDown);
+    box.addEventListener("pointermove", onMove);
+    box.addEventListener("pointerup", onUp);
+    box.addEventListener("pointercancel", onUp);
+    box.addEventListener("pointerleave", onLeave);
+    box.addEventListener("contextmenu", onContext);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      onUp();
+      hover?.remove();
+      box.removeEventListener("pointerdown", onDown);
+      box.removeEventListener("pointermove", onMove);
+      box.removeEventListener("pointerup", onUp);
+      box.removeEventListener("pointercancel", onUp);
+      box.removeEventListener("pointerleave", onLeave);
+      box.removeEventListener("contextmenu", onContext);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      box.classList.remove("sm-marking");
+      m.dragging.enable();
+      setConfirmClear(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marking]);
+
+  function dropPinAndCenter(x: number, z: number) {
+    const m = map.current;
+    if (!m) return;
+    setPin({ x, z });
+    setGoto(`${x} ${z}`);
+    m.setView(toLatLng(x + 0.5, z + 0.5), Math.max(m.getZoom(), PIN_MIN_ZOOM));
+  }
+
+  function copyTp(x: number, z: number) {
+    navigator.clipboard.writeText(`/tp @s ${x} ~ ${z}`).then(
+      () => props.onNotify(`Copied /tp @s ${x} ~ ${z}`),
+      () => props.onNotify("Couldn't copy to the clipboard"),
+    );
+  }
+
   // World change invalidates every marker.
   useEffect(() => {
     structLayer.current?.clearLayers();
@@ -249,7 +599,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     return mk;
   }
 
-  function popupContent(title: string, x: number, z: number) {
+  function popupContent(title: string, x: number, z: number, extra: HTMLElement[] = []) {
     const dim = propsRef.current.world.dim;
     const root = document.createElement("div");
     root.className = "flex flex-col gap-1.5 min-w-40";
@@ -275,7 +625,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
         () => (b.textContent = "Copy failed"),
       );
     };
-    root.append(b);
+    root.append(b, ...extra);
     return root;
   }
 
@@ -337,10 +687,13 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     }
     // Accept "x y z" from F3 copy as well as "x z".
     const [x, z] = nums.length >= 3 ? [nums[0], nums[2]] : [nums[0], nums[1]];
-    map.current?.setView(toLatLng(x, z), Math.max(map.current.getZoom(), -2));
+    dropPinAndCenter(x, z);
   }
 
-  const biomeColor = biome ? props.biomes.find((b) => b.id === biome.id)?.color : undefined;
+  const colorOf = (b: { id: number } | null) => {
+    const c = b ? props.biomes.find((info) => info.id === b.id)?.color : undefined;
+    return c ? `rgb(${c.join(",")})` : "transparent";
+  };
   const bpp = Math.pow(2, -zoom);
 
   return (
@@ -368,8 +721,108 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
           <button className="grid h-9 w-9 place-items-center hover:bg-stone" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>
             <Minus size={16} />
           </button>
+          <div className="h-px bg-stone" />
+          <button
+            className={`grid h-9 w-9 place-items-center ${marking ? "bg-lapis text-white hover:bg-lapis-hi" : "hover:bg-stone"}`}
+            aria-label="Mark searched areas"
+            title="Mark searched areas"
+            aria-pressed={marking}
+            onClick={() => setMarking(!marking)}
+          >
+            <SquareCheckBig size={16} />
+          </button>
         </div>
       </div>
+
+      {/* Mark searched areas */}
+      {marking && (
+        <div role="toolbar" aria-label="Mark searched areas" className="absolute right-[60px] top-[58px] z-[500] w-[296px] rounded-[10px] border border-stone bg-deepslate/95 p-3 text-sm shadow-lg shadow-black/30 backdrop-blur">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[14px] font-semibold">Mark searched areas</h2>
+            <button className="btn btn-primary py-1 text-[13px]" onClick={() => setMarking(false)}>Done</button>
+          </div>
+          <div className="mt-2.5 flex flex-col gap-1.5 text-[13px]">
+            <Segmented<Brush>
+              label="Brush size"
+              value={brush}
+              onChange={setBrush}
+              options={(Object.keys(BRUSHES) as Brush[]).map((b) => ({ value: b, label: BRUSHES[b].label, title: BRUSHES[b].title }))}
+            />
+            <Segmented
+              label="Brush mode"
+              value={erasing ? "erase" : "mark"}
+              onChange={(v) => setErasing(v === "erase")}
+              options={[{ value: "mark", label: "Mark searched" }, { value: "erase", label: "Erase" }]}
+            />
+          </div>
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <span className="tnum text-[13px] text-ash">
+              {searchedCount === 0 ? "Nothing marked yet" : `${fmt.format(searchedCount)} chunk${searchedCount === 1 ? "" : "s"} searched`}
+            </span>
+            <span className="flex items-center gap-1">
+              <button className="flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-ash hover:bg-slab hover:text-bone disabled:opacity-40 disabled:hover:bg-transparent" disabled={undoCount === 0} onClick={undo} title="Undo (Ctrl Z)">
+                <Undo2 size={13} aria-hidden /> Undo
+              </button>
+              {searchedCount > 0 && (
+                <button
+                  className={`rounded-md px-2 py-1 text-[13px] ${confirmClear ? "bg-redstone/20 text-bone" : "text-ash hover:bg-slab hover:text-bone"}`}
+                  onClick={() => (confirmClear ? clearSearched() : setConfirmClear(true))}
+                  onBlur={() => setConfirmClear(false)}
+                >
+                  {confirmClear ? "Clear all?" : "Clear"}
+                </button>
+              )}
+            </span>
+          </div>
+          <p className="mt-2 border-t border-stone pt-2 text-[12px] leading-snug text-ash">
+            Drag across the map to mark it. Right-drag erases. Hold Space to move the map, Esc when you're done.
+          </p>
+        </div>
+      )}
+
+      {/* Pinned spot */}
+      {pin && (
+        <div className="absolute bottom-[62px] left-4 z-[500] flex items-center gap-2.5 rounded-[10px] border border-stone bg-deepslate/95 py-1 pl-2.5 pr-1 text-sm shadow-lg shadow-black/30">
+          <MapPin size={15} className="flex-none text-lapis-hi" aria-hidden />
+          <button
+            className="tnum rounded-md px-1 py-1 hover:bg-slab"
+            title="Center the map on the pin"
+            onClick={() => map.current?.panTo(toLatLng(pin.x + 0.5, pin.z + 0.5))}
+          >
+            <span className="text-ash">X</span> {fmt.format(pin.x)} <span className="ml-1 text-ash">Z</span> {fmt.format(pin.z)}
+          </button>
+          {props.world.dim === "nether" && (
+            <span className="tnum text-ash">Overworld {fmt.format(pin.x * 8)}, {fmt.format(pin.z * 8)}</span>
+          )}
+          {pinBiome && (
+            <span className="flex items-center gap-1.5 border-l border-stone pl-2.5">
+              <span className="h-3 w-3 rounded-[3px] ring-1 ring-black/40" style={{ background: colorOf(pinBiome) }} />
+              {pinBiome.name}
+            </span>
+          )}
+          <span className="flex items-center border-l border-stone pl-1">
+            {(() => {
+              const done = searched.current.has(pin.x >> 4, pin.z >> 4);
+              return (
+                <button
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 text-[13px] hover:bg-slab ${done ? "text-bone" : "text-ash hover:text-bone"}`}
+                  aria-pressed={done}
+                  title={done ? "This chunk is marked as searched. Click to unmark it." : "Mark this chunk as searched"}
+                  onClick={() => toggleChunk(pin.x >> 4, pin.z >> 4)}
+                >
+                  {done ? <SquareCheckBig size={13} aria-hidden /> : <Square size={13} aria-hidden />} Searched
+                </button>
+              );
+            })()}
+            <button className="flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-ash hover:bg-slab hover:text-bone" onClick={() => copyTp(pin.x, pin.z)}>
+              <Copy size={13} aria-hidden /> /tp
+            </button>
+            <button className="grid h-7 w-7 place-items-center rounded-md text-ash hover:bg-slab hover:text-bone" aria-label="Remove pin" title="Remove pin" onClick={() => setPin(null)}>
+              <X size={15} />
+            </button>
+          </span>
+        </div>
+      )}
 
       {/* Cursor readout */}
       <div className="pointer-events-none absolute bottom-4 left-4 z-[500] flex items-center gap-3 rounded-[10px] border border-stone bg-deepslate/95 px-3 py-2 text-sm shadow-lg shadow-black/30">
@@ -384,14 +837,14 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
               <span className="flex items-center gap-1.5 border-l border-stone pl-3">
                 <span
                   className="h-3 w-3 rounded-[3px] ring-1 ring-black/40"
-                  style={{ background: biomeColor ? `rgb(${biomeColor.join(",")})` : "transparent" }}
+                  style={{ background: colorOf(biome) }}
                 />
                 {biome.name}
               </span>
             )}
           </>
         ) : (
-          <span className="text-ash">Point at the map to read coordinates</span>
+          <span className="text-ash">{marking ? "Drag across the map to mark chunks as searched." : "Point at the map to read coordinates. Click to drop a pin."}</span>
         )}
       </div>
       <div className="pointer-events-none absolute bottom-4 right-4 z-[500] rounded-md bg-deepslate/80 px-2 py-1 text-xs text-ash tnum">

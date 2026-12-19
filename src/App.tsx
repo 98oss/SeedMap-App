@@ -33,6 +33,8 @@ export interface Settings {
   savedTerrain: boolean;
   savedExplored: boolean;
   savedPlayers: boolean;
+  /** Hatch the chunks marked as searched. */
+  searched: boolean;
   /** Look for a newer release on GitHub a few seconds after launch. */
   autoUpdate: boolean;
   /** Bumped when a release should move saved settings to new defaults. */
@@ -54,6 +56,7 @@ const DEFAULTS: Settings = {
   savedTerrain: true,
   savedExplored: true,
   savedPlayers: true,
+  searched: true,
   autoUpdate: true,
 };
 
@@ -320,6 +323,7 @@ export default function App() {
               applySeedText={applySeedText}
               randomSeed={randomSeed}
               exportView={exportView}
+              startMarking={() => mapRef.current?.startMarking()}
               exporting={exporting}
               notify={notify}
             />
@@ -359,6 +363,7 @@ export default function App() {
             showTerrain={settings.savedTerrain}
             showExplored={settings.savedExplored}
             showPlayers={settings.savedPlayers}
+            showSearched={settings.searched}
             onStatus={setStatus}
             onNotify={notify}
           />
@@ -391,6 +396,8 @@ function About({ updates }: { updates: ReactNode }) {
         <dt className="tnum text-bone">Ctrl F</dt><dd className="text-ash">Find seeds</dd>
         <dt className="tnum text-bone">+ and −</dt><dd className="text-ash">Zoom the map</dd>
         <dt className="tnum text-bone">Arrow keys</dt><dd className="text-ash">Pan the map</dd>
+        <dt className="tnum text-bone">Space</dt><dd className="text-ash">Move the map while marking searched areas</dd>
+        <dt className="tnum text-bone">Ctrl Z</dt><dd className="text-ash">Undo marking</dd>
         <dt className="text-bone">Drop a folder</dt><dd className="text-ash">Open a saved world</dd>
       </dl>
       <h2 className="mt-5 font-semibold">Accuracy</h2>

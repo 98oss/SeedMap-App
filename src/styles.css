@@ -117,3 +117,11 @@ select.field { appearance: none; background-image: linear-gradient(45deg, transp
   *, *::before, *::after { transition: none !important; animation: none !important; }
   .leaflet-zoom-anim .leaflet-zoom-animated { transition: none !important; }
 }
+
+.sm-pin { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.5)); cursor: grab; }
+.leaflet-dragging .sm-pin { cursor: grabbing; }
+
+/* Mark mode: the map is a canvas to paint on, markers stay visible but out of the way. */
+.sm-marking { cursor: crosshair; }
+.sm-marking .leaflet-marker-pane *, .sm-marking .leaflet-interactive { pointer-events: none !important; }
+.sm-hatch { background: repeating-linear-gradient(-45deg, rgba(231, 226, 214, 0.55) 0 1.25px, rgba(16, 18, 22, 0.45) 1.25px 5.6px); }
