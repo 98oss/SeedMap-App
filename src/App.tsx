@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Info, Layers, Search } from "lucide-react";
+import { Flag, Info, Layers, Search } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
@@ -13,6 +13,8 @@ import { SavedWorld } from "./components/SavedWorld";
 import { SearchPanel } from "./components/SearchPanel";
 import { UpdateBanner, UpdatesSection } from "./components/Updates";
 import { useUpdater } from "./lib/updater";
+import { useWaypoints, type Waypoint } from "./lib/waypoints";
+import { WaypointsPanel } from "./components/WaypointsPanel";
 
 export type YMode = "surface" | "sea" | "deep";
 
@@ -35,6 +37,8 @@ export interface Settings {
   savedPlayers: boolean;
   /** Hatch the chunks marked as searched. */
   searched: boolean;
+  /** Draw waypoints on the map. */
+  waypoints: boolean;
   /** Look for a newer release on GitHub a few seconds after launch. */
   autoUpdate: boolean;
   /** Bumped when a release should move saved settings to new defaults. */
@@ -57,6 +61,7 @@ const DEFAULTS: Settings = {
   savedExplored: true,
   savedPlayers: true,
   searched: true,
+  waypoints: true,
   autoUpdate: true,
 };
 
@@ -65,7 +70,7 @@ const SCHEMA = 2;
 
 const Y_LEVEL: Record<YMode, number> = { surface: 320, sea: 63, deep: -40 };
 
-type Tab = "world" | "search" | "about";
+type Tab = "world" | "waypoints" | "search" | "about";
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(() => load("settings", DEFAULTS));
@@ -90,6 +95,27 @@ export default function App() {
 
   const update = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);
   const updater = useUpdater(settings.autoUpdate);
+  const waypoints = useWaypoints(settings.seed);
+  const [editingWaypoint, setEditingWaypoint] = useState<string | null>(null);
+
+  const addWaypoint = useCallback(
+    (x: number, z: number) => {
+      const id = waypoints.add({ dim: settings.dim, x, z });
+      setTab("waypoints");
+      setEditingWaypoint(id);
+    },
+    [waypoints, settings.dim],
+  );
+
+  function addWaypointHere() {
+    const at = mapRef.current?.pinned() ?? mapRef.current?.center();
+    if (at) addWaypoint(at.x, at.z);
+  }
+
+  function goToWaypoint(w: Waypoint) {
+    if (w.dim !== settings.dim) update({ dim: w.dim });
+    setTimeout(() => mapRef.current?.goTo(w.x + 0.5, w.z + 0.5), 50);
+  }
 
   useEffect(() => save("settings", settings), [settings]);
   useEffect(() => save("recent", recent), [recent]);
@@ -284,6 +310,7 @@ export default function App() {
       <nav className="flex w-[60px] flex-none flex-col items-center gap-1.5 border-r border-stone bg-deepslate py-3" aria-label="Panels">
         <img src="/app-icon.png" alt="" className="mb-3 h-8 w-8" />
         {railButton("world", "Map", Layers)}
+        {railButton("waypoints", "Waypoints", Flag)}
         {railButton("search", "Find seeds", Search)}
         <div className="flex-1" />
         {railButton("about", "About", Info)}
@@ -328,6 +355,19 @@ export default function App() {
               notify={notify}
             />
           )}
+          {tab === "waypoints" && (
+            <WaypointsPanel
+              store={waypoints}
+              dim={settings.dim}
+              show={settings.waypoints}
+              setShow={(v) => update({ waypoints: v })}
+              editing={editingWaypoint}
+              setEditing={setEditingWaypoint}
+              addHere={addWaypointHere}
+              goTo={goToWaypoint}
+              notify={notify}
+            />
+          )}
           <div hidden={tab !== "search"}>
             <SearchPanel
               mc={settings.mc}
@@ -364,6 +404,13 @@ export default function App() {
             showExplored={settings.savedExplored}
             showPlayers={settings.savedPlayers}
             showSearched={settings.searched}
+            waypoints={waypoints.list}
+            showWaypoints={settings.waypoints}
+            onAddWaypoint={addWaypoint}
+            onEditWaypoint={(id) => {
+              setTab("waypoints");
+              setEditingWaypoint(id);
+            }}
             onStatus={setStatus}
             onNotify={notify}
           />
@@ -398,6 +445,7 @@ function About({ updates }: { updates: ReactNode }) {
         <dt className="tnum text-bone">Arrow keys</dt><dd className="text-ash">Pan the map</dd>
         <dt className="tnum text-bone">Space</dt><dd className="text-ash">Move the map while marking searched areas</dd>
         <dt className="tnum text-bone">Ctrl Z</dt><dd className="text-ash">Undo marking</dd>
+        <dt className="text-bone">Right-click the map</dt><dd className="text-ash">Add a waypoint or drop the pin</dd>
         <dt className="text-bone">Drop a folder</dt><dd className="text-ash">Open a saved world</dd>
       </dl>
       <h2 className="mt-5 font-semibold">Accuracy</h2>

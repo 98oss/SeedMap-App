@@ -125,3 +125,23 @@ select.field { appearance: none; background-image: linear-gradient(45deg, transp
 .sm-marking { cursor: crosshair; }
 .sm-marking .leaflet-marker-pane *, .sm-marking .leaflet-interactive { pointer-events: none !important; }
 .sm-hatch { background: repeating-linear-gradient(-45deg, rgba(231, 226, 214, 0.55) 0 1.25px, rgba(16, 18, 22, 0.45) 1.25px 5.6px); }
+
+/* Waypoints: a diamond in the waypoint's colour, so it reads apart from round
+   structure markers and the teardrop pin, with its name beside it. */
+.sm-wp { position: relative; width: 16px; height: 16px; cursor: pointer; }
+.sm-wp::before {
+  content: ""; position: absolute; inset: 2px; transform: rotate(45deg); border-radius: 2px;
+  background: var(--c); border: 2px solid var(--color-void); box-shadow: 0 0 0 1.5px var(--color-bone), 0 2px 5px rgba(0, 0, 0, 0.5);
+}
+.sm-wp-label {
+  position: absolute; left: 19px; top: 50%; transform: translateY(-50%); white-space: nowrap; pointer-events: none;
+  max-width: 180px; overflow: hidden; text-overflow: ellipsis;
+  padding: 1px 6px; border-radius: 5px; font-size: 12px; font-weight: 600; line-height: 1.35;
+  color: var(--color-bone); background: color-mix(in srgb, var(--color-deepslate) 88%, transparent);
+  border-left: 3px solid var(--c);
+}
+.sm-wp:hover::before { box-shadow: 0 0 0 2px var(--color-bone), 0 2px 6px rgba(0, 0, 0, 0.6); }
+.sm-wp-swatch { width: 11px; height: 11px; flex: none; margin: 0 4px; transform: rotate(45deg); border-radius: 2px; background: var(--c); box-shadow: 0 0 0 1.5px var(--color-void); }
+.sm-wp-pick { width: 22px; height: 22px; border-radius: 6px; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35); }
+.sm-wp-pick[aria-checked="true"] { outline: 2px solid var(--color-bone); outline-offset: 2px; }
+.sm-wp-pick:focus-visible { outline: 2px solid var(--color-lapis-hi); outline-offset: 2px; }

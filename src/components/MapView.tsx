@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import L from "leaflet";
-import { Copy, Crosshair, MapPin, Minus, Plus, Square, SquareCheckBig, Undo2, X } from "lucide-react";
+import { Copy, Crosshair, Flag, MapPin, Minus, Plus, Square, SquareCheckBig, Undo2, X } from "lucide-react";
 import {
   api, biomeTileUrl, exploredTileUrl, fmt, playerName, slimeTileUrl, terrainTileUrl,
   type BiomeInfo, type Rect, type StructureKind, type StructureTypeInfo, type World, type WorldInfo,
@@ -9,6 +9,7 @@ import { markerHtml, type MarkerKind } from "../lib/structures";
 import { save } from "../lib/persist";
 import { BRUSHES, SearchedAreas, searchedLayer, type Brush } from "../lib/searched";
 import { Segmented } from "./controls";
+import { tpCommand, type Waypoint } from "../lib/waypoints";
 
 export interface MapHandle {
   goTo(x: number, z: number, zoom?: number): void;
@@ -16,6 +17,8 @@ export interface MapHandle {
   pinAt(x: number, z: number): void;
   /** Turn on the tool for ticking off searched chunks. */
   startMarking(): void;
+  /** The pinned block, if there is a pin. */
+  pinned(): { x: number; z: number } | null;
   rect(): Rect;
   center(): { x: number; z: number };
 }
@@ -44,6 +47,10 @@ interface Props {
   showExplored: boolean;
   showPlayers: boolean;
   showSearched: boolean;
+  waypoints: Waypoint[];
+  showWaypoints: boolean;
+  onAddWaypoint(x: number, z: number): void;
+  onEditWaypoint(id: string): void;
   onStatus(status: LayerStatus): void;
   onNotify(msg: string): void;
 }
@@ -93,6 +100,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   const terrainLayer = useRef<L.TileLayer | null>(null);
   const exploredLayer = useRef<L.TileLayer | null>(null);
   const playerLayer = useRef<L.LayerGroup | null>(null);
+  const waypointLayer = useRef<L.LayerGroup | null>(null);
   const markers = useRef(new Map<string, L.Marker>());
   const pinMarker = useRef<L.Marker | null>(null);
   const pinBlock = useRef<L.Rectangle | null>(null);
@@ -134,6 +142,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     },
     pinAt: dropPinAndCenter,
     startMarking: () => setMarking(true),
+    pinned: () => pinRef.current,
     rect: () => viewRect(0),
     center() {
       const c = map.current!.getCenter();
@@ -176,6 +185,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     structLayer.current = L.layerGroup().addTo(m);
     specialLayer.current = L.layerGroup().addTo(m);
     playerLayer.current = L.layerGroup().addTo(m);
+    waypointLayer.current = L.layerGroup().addTo(m);
     searchedTiles.current = searchedLayer(() => searched.current);
 
     let timer: number | undefined;
@@ -228,6 +238,30 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       setGoto(`${b.x} ${b.z}`);
     });
 
+    // Right-click: a small menu for the block under the cursor.
+    m.on("contextmenu", (e: L.LeafletMouseEvent) => {
+      if (markRef.current.marking) return;
+      const b = blockAt(e.latlng);
+      const action = (label: string, run: () => void, primary = false) => {
+        const btn = document.createElement("button");
+        btn.className = `btn text-[12px] py-1 ${primary ? "btn-primary" : ""}`;
+        btn.textContent = label;
+        btn.onclick = () => {
+          m.closePopup();
+          run();
+        };
+        return btn;
+      };
+      const content = popupContent("This spot", b.x, b.z, [
+        action("Add waypoint here", () => propsRef.current.onAddWaypoint(b.x, b.z), true),
+        action("Drop pin here", () => {
+          setPin(b);
+          setGoto(`${b.x} ${b.z}`);
+        }),
+      ], null, true);
+      L.popup({ closeButton: false, offset: [0, -2] }).setLatLng(toLatLng(b.x + 0.5, b.z + 0.5)).setContent(content).openOn(m);
+    });
+
     return () => {
       window.clearTimeout(timer);
       m.remove();
@@ -237,7 +271,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   }, []);
 
   // ---------- tile layers follow world settings ----------
-  const { world, y, shading, showSlime, showStrongholds, showSpawn, layers, structureTypes, saved, showTerrain, showExplored, showPlayers } = props;
+  const { world, y, shading, showSlime, showStrongholds, showSpawn, layers, structureTypes, saved, showTerrain, showExplored, showPlayers, showWaypoints } = props;
   const worldKey = `${world.mc}/${world.largeBiomes}/${world.dim}/${world.seed}`;
 
   useEffect(() => {
@@ -285,6 +319,38 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       if (pl.pos?.dim === world.dim) group.addLayer(makeMarker("player", name, pl.pos.x, pl.pos.z, 1100));
     }
   }, [savedId, world.dim, showPlayers]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- waypoints ----------
+  const wpSig = props.waypoints.map((w) => `${w.id}|${w.name}|${w.dim}|${w.x}|${w.y}|${w.z}|${w.color}|${w.visible}`).join(";");
+  useEffect(() => {
+    const group = waypointLayer.current;
+    if (!group) return;
+    group.clearLayers();
+    if (!showWaypoints) return;
+    for (const w of props.waypoints) {
+      if (w.dim !== world.dim || !w.visible) continue;
+      const el = document.createElement("div");
+      el.className = "sm-wp";
+      el.style.setProperty("--c", w.color);
+      const label = document.createElement("span");
+      label.className = "sm-wp-label";
+      label.textContent = w.name;
+      el.append(label);
+      const icon = L.divIcon({ html: el, className: "", iconSize: [16, 16], iconAnchor: [8, 8] });
+      const mk = L.marker(toLatLng(w.x + 0.5, w.z + 0.5), { icon, title: w.name, zIndexOffset: 1500, keyboard: false });
+      mk.bindPopup(() => {
+        const edit = document.createElement("button");
+        edit.className = "btn text-[12px] py-1";
+        edit.textContent = "Edit waypoint";
+        edit.onclick = () => {
+          mk.closePopup();
+          propsRef.current.onEditWaypoint(w.id);
+        };
+        return popupContent(w.name, w.x, w.z, [edit], w.y);
+      }, { closeButton: false, offset: [0, -4] });
+      group.addLayer(mk);
+    }
+  }, [wpSig, world.dim, showWaypoints]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- pin ----------
   useEffect(() => {
@@ -601,7 +667,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     return mk;
   }
 
-  function popupContent(title: string, x: number, z: number, extra: HTMLElement[] = []) {
+  function popupContent(title: string, x: number, z: number, extra: HTMLElement[] = [], y: number | null = null, extraFirst = false) {
     const dim = propsRef.current.world.dim;
     const root = document.createElement("div");
     root.className = "flex flex-col gap-1.5 min-w-40";
@@ -610,7 +676,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     h.textContent = title;
     const c = document.createElement("div");
     c.className = "tnum text-ash";
-    c.textContent = `X ${fmt.format(x)}   Z ${fmt.format(z)}`;
+    c.textContent = y === null ? `X ${fmt.format(x)}   Z ${fmt.format(z)}` : `X ${fmt.format(x)}   Y ${fmt.format(y)}   Z ${fmt.format(z)}`;
     root.append(h, c);
     if (dim === "nether") {
       const ow = document.createElement("div");
@@ -622,12 +688,13 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     b.className = "btn mt-1 text-[12px] py-1";
     b.textContent = "Copy /tp command";
     b.onclick = () => {
-      navigator.clipboard.writeText(`/tp @s ${x} ~ ${z}`).then(
+      navigator.clipboard.writeText(tpCommand({ x, y, z })).then(
         () => (b.textContent = "Copied"),
         () => (b.textContent = "Copy failed"),
       );
     };
-    root.append(b, ...extra);
+    if (extraFirst) root.append(...extra, b);
+    else root.append(b, ...extra);
     return root;
   }
 
@@ -816,6 +883,9 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
                 </button>
               );
             })()}
+            <button className="flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-ash hover:bg-slab hover:text-bone" title="Save this spot as a waypoint" onClick={() => props.onAddWaypoint(pin.x, pin.z)}>
+              <Flag size={13} aria-hidden /> Waypoint
+            </button>
             <button className="flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-ash hover:bg-slab hover:text-bone" onClick={() => copyTp(pin.x, pin.z)}>
               <Copy size={13} aria-hidden /> /tp
             </button>
@@ -846,7 +916,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
             )}
           </>
         ) : (
-          <span className="text-ash">{marking ? "Drag across the map to mark chunks as searched." : "Point at the map to read coordinates. Click to drop a pin."}</span>
+          <span className="text-ash">{marking ? "Drag across the map to mark chunks as searched." : "Point at the map to read coordinates. Click to drop a pin, right-click to add a waypoint."}</span>
         )}
       </div>
       <div className="pointer-events-none absolute bottom-4 right-4 z-[500] rounded-md bg-deepslate/80 px-2 py-1 text-xs text-ash tnum">

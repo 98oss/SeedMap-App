@@ -1,4 +1,1 @@
-- The pin and searched areas described in 0.2.4 are now really included; that build was made without them.
-- Go to X Z drops a pin on that exact block. Click anywhere on the map to move the pin there, or drag it. The card at the bottom of the map shows the pin's coordinates and biome, and copies a /tp command.
-- Tick off areas you've already searched. Turn on Mark searched areas with the tick button beside the zoom buttons, or from the side panel, then drag across the map to hatch chunks, 8 × 8 chunk areas or whole regions. Right-drag erases, Ctrl Z undoes, and the pin card can mark a single chunk. Searched areas are saved for each seed and dimension.
-- Buried treasure now shows when zoomed out to 1 pixel = 4 blocks. Before, it only appeared when zoomed right in.
+- Waypoints. Right-click the map, or use Waypoint on the pin card, to save a place with a name, colour and optional Y. They're drawn on the map with their names and listed in the new Waypoints panel, where you can edit, hide, delete or jump to them, across all three dimensions. Waypoints are saved for each seed.
