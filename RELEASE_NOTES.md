@@ -1,1 +1,2 @@
 - Go to X Z now drops a pin on that exact block. Click anywhere on the map to move the pin there, or drag it. The card at the bottom of the map shows the pin's coordinates and biome, and copies a /tp command.
+- Tick off areas you've already searched. Turn on Mark searched areas with the tick button beside the zoom buttons, or from the side panel, then drag across the map to hatch chunks, 8 × 8 chunk areas or whole regions. Right-drag erases, Ctrl Z undoes, and the pin card can mark a single chunk. Searched areas are saved for each seed and dimension.
