@@ -1,1 +1,1 @@
-- Fixed the map and side panel sliding up and leaving most of the window empty, which could happen after using a switch in the side panel or when SeedMap opened.
+- Go to X Z now drops a pin on that exact block. Click anywhere on the map to move the pin there, or drag it. The card at the bottom of the map shows the pin's coordinates and biome, and copies a /tp command.
