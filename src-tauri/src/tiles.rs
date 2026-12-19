@@ -3,6 +3,8 @@
 //! Paths:
 //!   /biome/{mc}/{large}/{dim}/{seed}/{y}/{shade}/{z}/{x}/{ty}.png
 //!   /slime/{seed}/{z}/{x}/{ty}.png
+//!   /terrain/{world}/{dim}/{z}/{x}/{ty}.png    saved blocks of an opened world
+//!   /explored/{world}/{dim}/{z}/{x}/{ty}.png   fog over chunks never generated
 //!
 //! Requests are served newest-first (a stack), so after a fast pan or zoom
 //! the tiles now on screen render before stale ones. When the backlog grows
@@ -10,7 +12,7 @@
 //! that is still needed.
 
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use lru::LruCache;
 use seedmap_core::render::{self, RenderOptions};
@@ -18,6 +20,8 @@ use seedmap_core::tile::TilePlan;
 use seedmap_core::{Dimension, GenKey, McVersion};
 use tauri::http::{Request, Response, StatusCode};
 use tauri::UriSchemeResponder;
+
+use crate::worlds::Worlds;
 
 const MAX_BACKLOG: usize = 768;
 const CACHE_TILES: usize = 4096;
@@ -31,6 +35,7 @@ struct Shared {
     stack: Mutex<Vec<Job>>,
     ready: Condvar,
     cache: Mutex<LruCache<String, Arc<Vec<u8>>>>,
+    worlds: Arc<Worlds>,
 }
 
 #[derive(Clone)]
@@ -39,11 +44,12 @@ pub struct TileService {
 }
 
 impl TileService {
-    pub fn new() -> Self {
+    pub fn new(worlds: Arc<Worlds>) -> Self {
         let shared = Arc::new(Shared {
             stack: Mutex::new(Vec::new()),
             ready: Condvar::new(),
             cache: Mutex::new(LruCache::new(NonZeroUsize::new(CACHE_TILES).unwrap())),
+            worlds,
         });
         let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 16);
         for i in 0..workers {
@@ -94,7 +100,7 @@ fn worker(s: Arc<Shared>) {
             job.responder.respond(png_response(bytes.as_ref().clone()));
             continue;
         }
-        match render_path(&job.path) {
+        match render_path(&s.worlds, &job.path) {
             Ok(png) => {
                 s.cache.lock().unwrap().put(job.path, Arc::new(png.clone()));
                 job.responder.respond(png_response(png));
@@ -107,7 +113,7 @@ fn worker(s: Arc<Shared>) {
     }
 }
 
-fn render_path(path: &str) -> anyhow::Result<Vec<u8>> {
+fn render_path(worlds: &Worlds, path: &str) -> anyhow::Result<Vec<u8>> {
     let parts: Vec<&str> = path.trim_start_matches('/').trim_end_matches(".png").split('/').collect();
     let int = |s: &str| -> anyhow::Result<i32> { Ok(s.parse::<i32>()?) };
     match parts.as_slice() {
@@ -128,8 +134,24 @@ fn render_path(path: &str) -> anyhow::Result<Vec<u8>> {
             let rgba = render::render_slime_tile(seed.parse()?, &plan);
             Ok(render::encode_png(&rgba, 256, 256)?)
         }
+        [layer @ ("terrain" | "explored"), id, dim, z, x, ty] => {
+            let Some(world) = worlds.get(id.parse()?) else { return Ok(blank_png()) };
+            let dim = parse_dim(dim)?;
+            let (z, x, ty) = (int(z)?, int(x)?, int(ty)?);
+            let rgba = if *layer == "terrain" { world.terrain_tile(dim, z, x, ty) } else { world.explored_tile(dim, z, x, ty) };
+            match rgba {
+                Some(rgba) => Ok(render::encode_png(&rgba, 256, 256)?),
+                None => Ok(blank_png()),
+            }
+        }
         _ => anyhow::bail!("unknown tile path"),
     }
+}
+
+/// A fully transparent tile, encoded once.
+fn blank_png() -> Vec<u8> {
+    static BLANK: OnceLock<Vec<u8>> = OnceLock::new();
+    BLANK.get_or_init(|| render::encode_png(&vec![0u8; 256 * 256 * 4], 256, 256).expect("encode blank tile")).clone()
 }
 
 pub fn parse_dim(s: &str) -> anyhow::Result<Dimension> {

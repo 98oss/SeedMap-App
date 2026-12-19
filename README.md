@@ -2,6 +2,8 @@
 
 A desktop seed map for Minecraft Java Edition, from Beta 1.7 to 26.4. It shows biomes and structures for any seed and can search for seeds that match a set of conditions.
 
+It can also open a saved world or a server's world folder. SeedMap reads its seed and version, shows players, respawn points and last deaths, darkens chunks no one has explored, and draws the saved blocks from above on top of the generated map. Saves are only read, never written.
+
 Rust does all the work: world generation (through [xpple's fork](https://github.com/xpple/cubiomes) of [cubiomes](https://github.com/Cubitect/cubiomes)), tile rendering and multi-threaded seed search. The UI is React running in Tauri 2.
 
 ## Layout
@@ -10,6 +12,7 @@ Rust does all the work: world generation (through [xpple's fork](https://github.
 | --- | --- |
 | `crates/cubiomes-sys` | The cubiomes fork as a git submodule, compiled with `cc`. Also holds a small C shim (`shim/shim.c`) so Rust only handles opaque pointers. The shim maps SeedMap's own stable structure IDs to cubiomes' enum by name. |
 | `crates/seedmap-core` | Safe API: generator, biomes, tile rendering, structures, slime chunks, spawn, seed search. Has no Tauri dependency. |
+| `crates/seedmap-world` | Reads world saves: `level.dat` in the 26.x, 1.16–1.21 and older layouts, server folders (`server.properties`, Bukkit `world_nether`), region files (zlib, gzip, LZ4, external `.mcc`), chunk palettes from 1.13 on, players, and launcher folders to find local worlds. Builds explored and terrain tiles with per-region mip levels. |
 | `crates/seedmap-cli` | `seedmap` binary for rendering PNGs, benchmarking tiles and listing structures. |
 | `src-tauri` | Desktop app: `tile://` protocol (newest-first worker queue + LRU cache), commands, search jobs. |
 | `src` | React + TypeScript + Tailwind + Leaflet frontend. |
@@ -43,6 +46,9 @@ cargo test -p seedmap-app
 cargo run -p seedmap-cli --release -- render --seed 12345 --mc 1.21 --size 1024 --scale 4 --out map.png
 cargo run -p seedmap-cli --release -- structs --seed 12345 --radius 2000
 cargo run -p seedmap-cli --release -- bench --seed 12345
+cargo run -p seedmap-cli --release -- worlds                       # saves found on this computer
+cargo run -p seedmap-cli --release -- world --path "<world folder>"
+cargo run -p seedmap-cli --release -- world-render --path "<world folder>" --zoom -1 --x 0 --z 0 --out world.png
 ```
 
 ## How it works
@@ -54,6 +60,9 @@ cargo run -p seedmap-cli --release -- bench --seed 12345
 ## Limits
 
 - The newest supported version is whatever the vendored fork supports (currently 26.4). To pick up newer releases, run `git submodule update --remote`, then `cargo test`. Each version entry also covers the patch releases after it.
+- Real terrain needs chunks saved in 1.13 or later. Older worlds still show their seed, players and explored area.
+- Modded or datapack world generation can't be predicted. SeedMap warns when it finds it (non-vanilla generator settings, worldgen datapacks, modded biomes near spawn), and Real terrain still shows what's saved.
+- On a server you don't run, you need the seed (`/seed`) and the world folder; SeedMap can't read a world over the network.
 - Some structures can fail on terrain that cubiomes doesn't model, so a few markers may not exist in game. Spawn is an estimate.
 
 ## License

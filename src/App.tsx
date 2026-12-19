@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Info, Layers, Search } from "lucide-react";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { api, type BiomeInfo, type Dim, type StructureKind, type StructureTypeInfo, type VersionInfo, type World } from "./lib/api";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import {
+  api, type BiomeInfo, type Dim, type OpenedWorld, type Place, type StructureKind, type StructureTypeInfo,
+  type VersionInfo, type World,
+} from "./lib/api";
 import { load, loadArray, save } from "./lib/persist";
 import { MapView, type LayerStatus, type MapHandle } from "./components/MapView";
 import { WorldPanel } from "./components/WorldPanel";
+import { SavedWorld } from "./components/SavedWorld";
 import { SearchPanel } from "./components/SearchPanel";
 
 export type YMode = "surface" | "sea" | "deep";
@@ -21,6 +26,11 @@ export interface Settings {
   slime: boolean;
   strongholds: boolean;
   spawn: boolean;
+  /** Folder of the opened save, reopened on launch. */
+  worldPath?: string;
+  savedTerrain: boolean;
+  savedExplored: boolean;
+  savedPlayers: boolean;
   /** Bumped when a release should move saved settings to new defaults. */
   schema?: number;
 }
@@ -37,6 +47,9 @@ const DEFAULTS: Settings = {
   slime: false,
   strongholds: true,
   spawn: true,
+  savedTerrain: true,
+  savedExplored: true,
+  savedPlayers: true,
 };
 
 /** v2: world generation now reaches 26.x, so saved settings move to the newest version once. */
@@ -56,6 +69,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab | null>("world");
   const [toast, setToast] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [opened, setOpened] = useState<OpenedWorld | null>(null);
+  const [opening, setOpening] = useState(false);
   const mapRef = useRef<MapHandle>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -120,6 +135,83 @@ export default function App() {
     const seed = await api.randomSeed();
     applySeedText(seed);
   }
+
+  // ---------- saved worlds ----------
+  const applyWorld = useCallback(
+    (o: OpenedWorld) => {
+      const info = o.info;
+      if (!info.seed) return;
+      update({ seed: info.seed, seedText: info.seed, largeBiomes: info.largeBiomes, ...(info.mc ? { mc: info.mc } : {}) });
+    },
+    [update],
+  );
+
+  const openWorld = useCallback(
+    async (path: string, opts: { apply: boolean } = { apply: true }) => {
+      setOpening(true);
+      try {
+        const o = await api.openWorld(path);
+        setOpened(o);
+        update({ worldPath: o.info.path });
+        if (opts.apply) {
+          applyWorld(o);
+          // Start where the owner (or first player) stands, else at spawn.
+          const pl = o.info.players.find((p) => p.owner && p.pos) ?? o.info.players.find((p) => p.pos);
+          const at = pl?.pos ?? (o.info.spawn ? { dim: "overworld" as Dim, x: o.info.spawn[0], z: o.info.spawn[2] } : null);
+          if (at) {
+            update({ dim: at.dim });
+            setTimeout(() => mapRef.current?.goTo(at.x, at.z, -1), 50);
+          }
+          notify(`Opened ${o.info.name}`);
+        }
+      } catch (e) {
+        notify(`Couldn't open that world: ${e}`);
+        if (!opts.apply) update({ worldPath: undefined });
+      } finally {
+        setOpening(false);
+      }
+    },
+    [update, applyWorld, notify],
+  );
+
+  async function pickWorldFolder() {
+    const path = await openDialog({ directory: true, title: "Open a Minecraft world or server folder" });
+    if (typeof path === "string") openWorld(path);
+  }
+
+  function closeWorld() {
+    if (opened) api.closeWorld(opened.id);
+    setOpened(null);
+    update({ worldPath: undefined });
+  }
+
+  function goToPlace(place: Place) {
+    if (place.dim !== settings.dim) update({ dim: place.dim });
+    setTimeout(() => mapRef.current?.goTo(place.x, place.z, -1), 50);
+  }
+
+  // Reopen the last world on launch without touching the seed.
+  useEffect(() => {
+    if (settings.worldPath) openWorld(settings.worldPath, { apply: false });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Drop a world folder (or its level.dat) on the window to open it.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent((e) => {
+        if (e.payload.type === "drop" && e.payload.paths.length > 0) openWorld(e.payload.paths[0]);
+      })
+      .then((u) => (unlisten = u));
+    return () => unlisten?.();
+  }, [openWorld]);
+
+  const worldMatches =
+    !!opened?.info.seed &&
+    opened.info.seed === settings.seed &&
+    (opened.info.mc == null || opened.info.mc === settings.mc) &&
+    opened.info.largeBiomes === settings.largeBiomes;
+  const saved = useMemo(() => (opened ? { id: opened.id, info: opened.info, matches: worldMatches } : null), [opened, worldMatches]);
 
   async function exportView() {
     if (!mapRef.current) return;
@@ -189,6 +281,27 @@ export default function App() {
         <aside className="panel-scroll w-[340px] flex-none overflow-y-auto border-r border-stone bg-deepslate">
           {tab === "world" && (
             <WorldPanel
+              savedWorld={
+                <SavedWorld
+                  opened={opened}
+                  opening={opening}
+                  matches={worldMatches}
+                  terrain={settings.savedTerrain}
+                  explored={settings.savedExplored}
+                  players={settings.savedPlayers}
+                  setLayer={(l) => update({
+                    ...(l.terrain !== undefined ? { savedTerrain: l.terrain } : {}),
+                    ...(l.explored !== undefined ? { savedExplored: l.explored } : {}),
+                    ...(l.players !== undefined ? { savedPlayers: l.players } : {}),
+                  })}
+                  pickFolder={pickWorldFolder}
+                  open={(path) => openWorld(path)}
+                  reload={() => opened && openWorld(opened.info.path, { apply: false })}
+                  close={closeWorld}
+                  useWorldSettings={() => opened && applyWorld(opened)}
+                  goTo={goToPlace}
+                />
+              }
               settings={settings}
               update={update}
               versions={versions}
@@ -231,6 +344,10 @@ export default function App() {
             showSlime={settings.slime}
             showStrongholds={settings.strongholds}
             showSpawn={settings.spawn}
+            saved={saved}
+            showTerrain={settings.savedTerrain}
+            showExplored={settings.savedExplored}
+            showPlayers={settings.savedPlayers}
             onStatus={setStatus}
             onNotify={notify}
           />
@@ -258,9 +375,10 @@ function About() {
         <dt className="tnum text-bone">Ctrl F</dt><dd className="text-ash">Find seeds</dd>
         <dt className="tnum text-bone">+ and −</dt><dd className="text-ash">Zoom the map</dd>
         <dt className="tnum text-bone">Arrow keys</dt><dd className="text-ash">Pan the map</dd>
+        <dt className="text-bone">Drop a folder</dt><dd className="text-ash">Open a saved world</dd>
       </dl>
       <h2 className="mt-5 font-semibold">Accuracy</h2>
-      <p className="mt-1 text-[13px] text-ash">Biomes match the game exactly. Structure markers use biome checks, so on rare occasions a marker shows a structure that failed to generate because of terrain. Spawn is an estimate.</p>
+      <p className="mt-1 text-[13px] text-ash">Saved worlds are only read, never changed, so it's safe to open one while the game or server is running; use Reload to see new chunks. Biomes match the game exactly. Structure markers use biome checks, so on rare occasions a marker shows a structure that failed to generate because of terrain. Spawn is an estimate.</p>
       <h2 className="mt-5 font-semibold">Credits</h2>
       <p className="mt-1 text-[13px] text-ash">
         World generation by cubiomes, © 2020 Cubitect, through xpple's fork, which adds 1.21.5 to 26.4. The fork includes ScriptLine's loot library and cJSON by Dave Gamble. All are used under the MIT License. Minecraft is a trademark of Mojang Synergies AB; SeedMap is not affiliated with Mojang or Microsoft.

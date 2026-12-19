@@ -1,14 +1,19 @@
 mod commands;
 mod tiles;
+mod worlds;
+
+use std::sync::Arc;
 
 use commands::AppState;
 use tiles::TileService;
+use worlds::Worlds;
 
 pub fn run() {
-    let tiles = TileService::new();
+    let worlds = Arc::new(Worlds::default());
+    let tiles = TileService::new(worlds.clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState::new())
+        .manage(AppState::new(worlds))
         .register_asynchronous_uri_scheme_protocol("tile", move |_ctx, request, responder| {
             tiles.handle(request, responder);
         })
@@ -25,6 +30,9 @@ pub fn run() {
             commands::export_png,
             commands::start_search,
             commands::cancel_search,
+            commands::find_local_worlds,
+            commands::open_world,
+            commands::close_world,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SeedMap");

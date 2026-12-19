@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Copy, Dices, ImageDown } from "lucide-react";
 import type { Dim, StructureKind, StructureTypeInfo, VersionInfo } from "../lib/api";
 import { MarkerSwatch } from "../lib/structures";
@@ -7,6 +7,8 @@ import type { LayerStatus } from "./MapView";
 import type { Settings, YMode } from "../App";
 
 interface Props {
+  /** The saved-world section, placed under the seed. */
+  savedWorld: ReactNode;
   settings: Settings;
   update(patch: Partial<Settings>): void;
   versions: VersionInfo[];
@@ -96,6 +98,8 @@ export function WorldPanel(p: Props) {
           </div>
         )}
       </div>
+
+      {p.savedWorld}
 
       <Section title="World">
         <div className="flex flex-col gap-3">

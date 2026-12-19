@@ -22,6 +22,34 @@ export interface StructureTypeInfo { kind: StructureKind; name: string; dim: Dim
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
 export interface KindResult { kind: StructureKind; hits: [number, number][]; tooMany: boolean }
 
+export interface Place { dim: Dim; x: number; y: number; z: number }
+export interface PlayerInfo {
+  uuid: string;
+  name: string | null;
+  /** The singleplayer owner of the world. */
+  owner: boolean;
+  pos: Place | null;
+  respawn: Place | null;
+  death: Place | null;
+}
+export interface WorldInfo {
+  name: string;
+  path: string;
+  seed: string | null;
+  versionName: string | null;
+  mc: number | null;
+  dataVersion: number | null;
+  largeBiomes: boolean;
+  spawn: [number, number, number] | null;
+  dims: { dim: Dim; regions: number }[];
+  players: PlayerInfo[];
+  warnings: string[];
+  terrainSupported: boolean;
+  isServer: boolean;
+}
+export interface OpenedWorld { id: number; info: WorldInfo }
+export interface LocalWorld { name: string; path: string; source: string; versionName: string | null; lastPlayed: number }
+
 export type Criterion =
   | { type: "structure"; kind: StructureKind; x: number; z: number; radius: number; count: number }
   | { type: "biome"; biome: number; x: number; z: number; radius: number }
@@ -65,6 +93,9 @@ export const api = {
     return invoke<number>("start_search", { request, onEvent: ch });
   },
   cancelSearch: (id: number) => invoke<void>("cancel_search", { id }),
+  findLocalWorlds: () => invoke<LocalWorld[]>("find_local_worlds"),
+  openWorld: (path: string) => invoke<OpenedWorld>("open_world", { path }),
+  closeWorld: (id: number) => invoke<void>("close_world", { id }),
 };
 
 export const TILE_BASE = navigator.userAgent.includes("Windows") ? "http://tile.localhost/" : "tile://localhost/";
@@ -75,6 +106,19 @@ export function biomeTileUrl(w: World, y: number, shading: boolean) {
 
 export function slimeTileUrl(w: World) {
   return `${TILE_BASE}slime/${w.seed}/{z}/{x}/{y}.png`;
+}
+
+export function terrainTileUrl(id: number, dim: Dim) {
+  return `${TILE_BASE}terrain/${id}/${dim}/{z}/{x}/{y}.png`;
+}
+
+export function exploredTileUrl(id: number, dim: Dim) {
+  return `${TILE_BASE}explored/${id}/${dim}/{z}/{x}/{y}.png`;
+}
+
+/** Display name for a player: their name, or a short id. */
+export function playerName(p: PlayerInfo) {
+  return p.name ?? (p.owner ? "You" : `Player ${p.uuid.slice(0, 8)}`);
 }
 
 export const fmt = new Intl.NumberFormat("en-US");

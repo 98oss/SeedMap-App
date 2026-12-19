@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::State;
 
+use crate::worlds::Worlds;
+
 type CmdResult<T> = Result<T, String>;
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -48,10 +50,11 @@ pub struct AppState {
     searches: Mutex<HashMap<u32, Arc<AtomicBool>>>,
     next_search: AtomicU32,
     search_pool: Arc<rayon::ThreadPool>,
+    worlds: Arc<Worlds>,
 }
 
 impl AppState {
-    pub fn new() -> Self {
+    pub fn new(worlds: Arc<Worlds>) -> Self {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
         // Leave a couple of cores for map tiles while a search runs.
         let threads = cores.saturating_sub(2).max(1);
@@ -67,6 +70,7 @@ impl AppState {
                     .build()
                     .expect("search pool"),
             ),
+            worlds,
         }
     }
 }
@@ -284,6 +288,34 @@ fn export_blocking(key: GenKey, rect: Rect, y: i32, max_px: i32, path: String) -
 
 fn r_len(a: i32, b: i32) -> i32 {
     (b - a).max(1)
+}
+
+// ---------------------------------------------------------------- saved worlds
+
+#[tauri::command]
+pub async fn find_local_worlds() -> CmdResult<Vec<seedmap_world::LocalWorld>> {
+    blocking(|| Ok(seedmap_world::find_local_worlds())).await
+}
+
+#[derive(Serialize)]
+pub struct OpenedWorld {
+    id: u32,
+    info: seedmap_world::WorldInfo,
+}
+
+#[tauri::command]
+pub async fn open_world(state: State<'_, AppState>, path: String) -> CmdResult<OpenedWorld> {
+    let worlds = state.worlds.clone();
+    blocking(move || {
+        let (id, w) = worlds.open(std::path::Path::new(&path)).map_err(err)?;
+        Ok(OpenedWorld { id, info: w.info.clone() })
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn close_world(state: State<'_, AppState>, id: u32) {
+    state.worlds.close(id);
 }
 
 // ---------------------------------------------------------------- search

@@ -1,12 +1,12 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  Building, Building2, Castle, Columns3, Eye, Flag, FlaskConical, Footprints, Gem, Home,
-  KeyRound, Leaf, Tent, Shield, Ship, Skull, Snowflake, Swords, Triangle, Waves, Zap,
+  BedDouble, Building, Building2, Castle, Columns3, Eye, Flag, FlaskConical, Footprints, Gem, HeartCrack, Home,
+  KeyRound, Leaf, Tent, Shield, Ship, Skull, Snowflake, Swords, Triangle, User, Waves, Zap,
 } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { StructureKind } from "./api";
 
-export type MarkerKind = StructureKind | "stronghold" | "spawn";
+export type MarkerKind = StructureKind | "stronghold" | "spawn" | "player" | "bed" | "death";
 
 /** Colours follow each structure's in-game material so the map reads without a legend. */
 export const MARKERS: Record<MarkerKind, { color: string; icon: LucideIcon; ink?: string }> = {
@@ -32,6 +32,9 @@ export const MARKERS: Record<MarkerKind, { color: string; icon: LucideIcon; ink?
   end_city: { color: "#b48ac9", icon: Building },
   stronghold: { color: "#2fa58a", icon: Eye },
   spawn: { color: "#f2b84b", icon: Flag, ink: "#2b1f05" },
+  player: { color: "#e7e2d6", icon: User, ink: "#22262c" },
+  bed: { color: "#b8433d", icon: BedDouble },
+  death: { color: "#4a505a", icon: HeartCrack, ink: "#e7e2d6" },
 };
 
 const htmlCache = new Map<MarkerKind, string>();

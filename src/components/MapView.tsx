@@ -2,8 +2,8 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import L from "leaflet";
 import { Crosshair, Minus, Plus } from "lucide-react";
 import {
-  api, biomeTileUrl, fmt, slimeTileUrl,
-  type BiomeInfo, type Rect, type StructureKind, type StructureTypeInfo, type World,
+  api, biomeTileUrl, exploredTileUrl, fmt, playerName, slimeTileUrl, terrainTileUrl,
+  type BiomeInfo, type Rect, type StructureKind, type StructureTypeInfo, type World, type WorldInfo,
 } from "../lib/api";
 import { markerHtml, type MarkerKind } from "../lib/structures";
 
@@ -15,6 +15,13 @@ export interface MapHandle {
 
 export type LayerStatus = Partial<Record<StructureKind, "shown" | "zoom">>;
 
+/** An opened save: its own layers, and whether the map shows its seed. */
+export interface SavedLayers {
+  id: number;
+  info: WorldInfo;
+  matches: boolean;
+}
+
 interface Props {
   world: World;
   y: number;
@@ -25,6 +32,10 @@ interface Props {
   showSlime: boolean;
   showStrongholds: boolean;
   showSpawn: boolean;
+  saved: SavedLayers | null;
+  showTerrain: boolean;
+  showExplored: boolean;
+  showPlayers: boolean;
   onStatus(status: LayerStatus): void;
   onNotify(msg: string): void;
 }
@@ -43,6 +54,9 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   const slimeLayer = useRef<L.TileLayer | null>(null);
   const structLayer = useRef<L.LayerGroup | null>(null);
   const specialLayer = useRef<L.LayerGroup | null>(null);
+  const terrainLayer = useRef<L.TileLayer | null>(null);
+  const exploredLayer = useRef<L.TileLayer | null>(null);
+  const playerLayer = useRef<L.LayerGroup | null>(null);
   const markers = useRef(new Map<string, L.Marker>());
   const fetchSeq = useRef(0);
   const propsRef = useRef(props);
@@ -98,6 +112,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     });
     structLayer.current = L.layerGroup().addTo(m);
     specialLayer.current = L.layerGroup().addTo(m);
+    playerLayer.current = L.layerGroup().addTo(m);
 
     let timer: number | undefined;
     const schedule = () => {
@@ -141,7 +156,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   }, []);
 
   // ---------- tile layers follow world settings ----------
-  const { world, y, shading, showSlime, showStrongholds, showSpawn, layers, structureTypes } = props;
+  const { world, y, shading, showSlime, showStrongholds, showSpawn, layers, structureTypes, saved, showTerrain, showExplored, showPlayers } = props;
   const worldKey = `${world.mc}/${world.largeBiomes}/${world.dim}/${world.seed}`;
 
   useEffect(() => {
@@ -157,6 +172,38 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     if (want && !m.hasLayer(sl)) sl.addTo(m);
     if (!want && m.hasLayer(sl)) sl.remove();
   }, [worldKey, showSlime]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Saved-world layers: real terrain over the generated map, then fog.
+  const savedId = saved?.id ?? 0;
+  const terrainOk = !!saved?.info.terrainSupported;
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    const sync = (ref: React.MutableRefObject<L.TileLayer | null>, want: boolean, url: () => string, zIndex: number) => {
+      ref.current?.remove();
+      ref.current = null;
+      if (!want) return;
+      ref.current = L.tileLayer(url(), {
+        tileSize: 256, minZoom: -8, maxZoom: 4, minNativeZoom: -8, maxNativeZoom: 0,
+        noWrap: true, keepBuffer: 2, updateWhenZooming: false, zIndex,
+      }).addTo(m);
+    };
+    sync(terrainLayer, !!savedId && showTerrain && terrainOk, () => terrainTileUrl(savedId, world.dim), 2);
+    sync(exploredLayer, !!savedId && showExplored, () => exploredTileUrl(savedId, world.dim), 3);
+  }, [savedId, world.dim, showTerrain, showExplored, terrainOk]);
+
+  useEffect(() => {
+    const group = playerLayer.current;
+    if (!group) return;
+    group.clearLayers();
+    if (!saved || !showPlayers) return;
+    for (const pl of saved.info.players) {
+      const name = playerName(pl);
+      if (pl.death?.dim === world.dim) group.addLayer(makeMarker("death", `Where ${name} last died`, pl.death.x, pl.death.z, 1050));
+      if (pl.respawn?.dim === world.dim) group.addLayer(makeMarker("bed", `${name}'s respawn point`, pl.respawn.x, pl.respawn.z, 1060));
+      if (pl.pos?.dim === world.dim) group.addLayer(makeMarker("player", name, pl.pos.x, pl.pos.z, 1100));
+    }
+  }, [savedId, world.dim, showPlayers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // World change invalidates every marker.
   useEffect(() => {
@@ -176,7 +223,10 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     if (world.dim !== "overworld") return;
     let alive = true;
     const w = world;
-    if (showSpawn) {
+    const savedSpawn = saved?.matches ? saved.info.spawn : null;
+    if (showSpawn && savedSpawn) {
+      group.addLayer(makeMarker("spawn", "World spawn", savedSpawn[0], savedSpawn[2], 1000));
+    } else if (showSpawn) {
       api.spawn(w, false).then(([x, z]) => {
         if (alive) group.addLayer(makeMarker("spawn", "World spawn (estimate)", x, z, 1000));
       }).catch((e) => props.onNotify(`Couldn't find spawn: ${e}`));
@@ -190,7 +240,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     return () => {
       alive = false;
     };
-  }, [worldKey, showSpawn, showStrongholds]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [worldKey, showSpawn, showStrongholds, savedId, saved?.matches]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function makeMarker(kind: MarkerKind, title: string, x: number, z: number, zOffset = 0) {
     const icon = L.divIcon({ html: markerHtml(kind), className: "", iconSize: [22, 22], iconAnchor: [11, 11] });

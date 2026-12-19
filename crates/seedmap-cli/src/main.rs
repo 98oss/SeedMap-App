@@ -2,6 +2,9 @@
 //! seedmap bench   [--seed S] [--mc 1.21]
 //! seedmap structs --seed S [--mc 1.21] [--radius 2000]
 //! seedmap versions
+//! seedmap worlds
+//! seedmap world  --path WORLD
+//! seedmap world-render --path WORLD [--dim overworld] [--layer terrain|explored] [--zoom -1] [--x 0 --z 0] [--tiles 4] --out w.png
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -22,6 +25,14 @@ fn main() {
         "render" => cmd_render(&flags),
         "bench" => cmd_bench(&flags),
         "structs" => cmd_structs(&flags),
+        "worlds" => {
+            for w in seedmap_world::find_local_worlds() {
+                println!("{:<28} {:<10} {}  ({})", w.name, w.version_name.unwrap_or_default(), w.path, w.source);
+            }
+            Ok(())
+        }
+        "world" => cmd_world(&flags),
+        "world-render" => cmd_world_render(&flags),
         "versions" => {
             for v in McVersion::all() {
                 println!("{:>3}  {}", v.0, v.name());
@@ -129,5 +140,56 @@ fn cmd_structs(f: &HashMap<String, String>) -> Result<(), String> {
         println!("{:<24} {:>4}  nearest: {}", kind.display_name(), hits.len(), list.join(" "));
     }
     println!("done in {:?}", t.elapsed());
+    Ok(())
+}
+
+fn open_world(f: &HashMap<String, String>) -> Result<seedmap_world::LoadedWorld, String> {
+    let path = f.get("path").ok_or("--path is required")?;
+    seedmap_world::LoadedWorld::open(std::path::Path::new(path)).map_err(|e| e.to_string())
+}
+
+fn cmd_world(f: &HashMap<String, String>) -> Result<(), String> {
+    let t = Instant::now();
+    let w = open_world(f)?;
+    println!("{}", serde_json::to_string_pretty(&w.info).unwrap());
+    println!("opened in {:?}", t.elapsed());
+    for d in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
+        let t = Instant::now();
+        let n = w.explored_chunks(d);
+        println!("{d:?}: {n} explored chunks ({:?})", t.elapsed());
+    }
+    Ok(())
+}
+
+fn cmd_world_render(f: &HashMap<String, String>) -> Result<(), String> {
+    let w = open_world(f)?;
+    let dim = key_from(f)?.dim;
+    let zoom: i32 = get(f, "zoom", -1)?;
+    let tiles: i32 = get(f, "tiles", 4)?;
+    let (x, z): (i32, i32) = (get(f, "x", 0)?, get(f, "z", 0)?);
+    let layer = f.get("layer").map(String::as_str).unwrap_or("terrain");
+    let out = f.get("out").cloned().unwrap_or_else(|| "world.png".into());
+    let span = 256i64 << (-zoom);
+    let (tx0, tz0) = ((x as i64).div_euclid(span) as i32 - tiles / 2, (z as i64).div_euclid(span) as i32 - tiles / 2);
+    let size = (tiles * 256) as usize;
+    let mut rgba = vec![0u8; size * size * 4];
+    let t = Instant::now();
+    for ty in 0..tiles {
+        for tx in 0..tiles {
+            let tile = match layer {
+                "explored" => w.explored_tile(dim, zoom, tx0 + tx, tz0 + ty),
+                _ => w.terrain_tile(dim, zoom, tx0 + tx, tz0 + ty),
+            };
+            let Some(tile) = tile else { continue };
+            for row in 0..256usize {
+                let dst = ((ty as usize * 256 + row) * size + tx as usize * 256) * 4;
+                rgba[dst..dst + 1024].copy_from_slice(&tile[row * 1024..row * 1024 + 1024]);
+            }
+        }
+    }
+    println!("{} tiles in {:?}", tiles * tiles, t.elapsed());
+    let png = render::encode_png(&rgba, size as u32, size as u32).map_err(|e| e.to_string())?;
+    std::fs::write(&out, png).map_err(|e| e.to_string())?;
+    println!("wrote {out}");
     Ok(())
 }
