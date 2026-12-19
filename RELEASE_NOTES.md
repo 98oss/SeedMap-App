@@ -1,2 +1,1 @@
-- Open a saved world or a server's world folder. SeedMap fills in its seed and version, and can show the real terrain, which chunks have been explored, and where players, beds and deaths are.
-- SeedMap now checks for updates when it opens and can install them for you. Turn this off in About.
+- Fixed the map and side panel sliding up and leaving most of the window empty, which could happen after using a switch in the side panel or when SeedMap opened.
