@@ -37,6 +37,19 @@ To build the installers (NSIS and MSI land in `target/release/bundle/`):
 npm run tauri build
 ```
 
+## Releases and updates
+
+The app checks this repo's latest GitHub release a few seconds after it opens, and from About → Check for updates. When it finds a newer version, it offers to download it, install it and restart. It only installs downloads signed with the project's update key. You can turn off automatic checks in About.
+
+To publish a release:
+
+1. Write what changed in `RELEASE_NOTES.md`. The app shows this text under "What's new".
+2. Run `npm run release -- 0.2.0`. This sets the version in `package.json`, `tauri.conf.json` and `Cargo.toml`, then commits and tags `v0.2.0`.
+3. Run `git push --follow-tags`. The [release workflow](.github/workflows/release.yml) builds and signs the Windows installers and makes a draft release with `latest.json`.
+4. Check the draft on GitHub and publish it. Installed copies only see the update once it's published.
+
+The workflow needs the repository secret `TAURI_SIGNING_PRIVATE_KEY`, set to the private update key. The matching public key is in `tauri.conf.json`. Keep the private key out of the repo and back it up. Without it, you can't ship updates to installed copies; you'd have to change the public key and have everyone reinstall by hand. To sign a local build, set the same variable before `npm run tauri build`.
+
 ## Tests and tools
 
 ```sh

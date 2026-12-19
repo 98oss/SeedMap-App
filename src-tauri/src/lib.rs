@@ -12,6 +12,8 @@ pub fn run() {
     let worlds = Arc::new(Worlds::default());
     let tiles = TileService::new(worlds.clone());
     tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new(worlds))
         .register_asynchronous_uri_scheme_protocol("tile", move |_ctx, request, responder| {

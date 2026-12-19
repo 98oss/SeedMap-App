@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Main window permissions","local":true,"windows":["main"],"permissions":["core:default","dialog:default"]}}
+{"default":{"identifier":"default","description":"Main window permissions","local":true,"windows":["main"],"permissions":["core:default","dialog:default"]},"desktop-capability":{"identifier":"desktop-capability","description":"Checking for, installing and restarting into updates","local":true,"windows":["main"],"permissions":["updater:default","process:allow-restart"],"platforms":["macOS","windows","linux"]}}

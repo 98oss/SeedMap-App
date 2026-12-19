@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Info, Layers, Search } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -11,6 +11,8 @@ import { MapView, type LayerStatus, type MapHandle } from "./components/MapView"
 import { WorldPanel } from "./components/WorldPanel";
 import { SavedWorld } from "./components/SavedWorld";
 import { SearchPanel } from "./components/SearchPanel";
+import { UpdateBanner, UpdatesSection } from "./components/Updates";
+import { useUpdater } from "./lib/updater";
 
 export type YMode = "surface" | "sea" | "deep";
 
@@ -31,6 +33,8 @@ export interface Settings {
   savedTerrain: boolean;
   savedExplored: boolean;
   savedPlayers: boolean;
+  /** Look for a newer release on GitHub a few seconds after launch. */
+  autoUpdate: boolean;
   /** Bumped when a release should move saved settings to new defaults. */
   schema?: number;
 }
@@ -50,6 +54,7 @@ const DEFAULTS: Settings = {
   savedTerrain: true,
   savedExplored: true,
   savedPlayers: true,
+  autoUpdate: true,
 };
 
 /** v2: world generation now reaches 26.x, so saved settings move to the newest version once. */
@@ -81,6 +86,7 @@ export default function App() {
   }, []);
 
   const update = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);
+  const updater = useUpdater(settings.autoUpdate);
 
   useEffect(() => save("settings", settings), [settings]);
   useEffect(() => save("recent", recent), [recent]);
@@ -262,6 +268,9 @@ export default function App() {
     >
       {tab === t && <span className="absolute -left-[9px] top-2.5 h-6 w-[3px] rounded-r bg-lapis" />}
       <Icon size={19} />
+      {t === "about" && updater.state.kind === "available" && (
+        <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-glow ring-2 ring-deepslate" />
+      )}
     </button>
   );
 
@@ -327,7 +336,9 @@ export default function App() {
               notify={notify}
             />
           </div>
-          {tab === "about" && <About />}
+          {tab === "about" && (
+            <About updates={<UpdatesSection updater={updater} auto={settings.autoUpdate} setAuto={(autoUpdate) => update({ autoUpdate })} />} />
+          )}
         </aside>
       )}
 
@@ -354,6 +365,7 @@ export default function App() {
         ) : (
           <div className="grid h-full place-items-center text-ash">Loading world generator…</div>
         )}
+        <UpdateBanner updater={updater} showNotes={() => setTab("about")} />
         {toast && (
           <div role="status" className="absolute left-1/2 top-4 z-[600] -translate-x-1/2 rounded-[10px] border border-stone bg-deepslate px-4 py-2 text-sm shadow-xl shadow-black/40">
             {toast}
@@ -364,12 +376,16 @@ export default function App() {
   );
 }
 
-function About() {
+function About({ updates }: { updates: ReactNode }) {
   return (
-    <div className="px-5 py-5 text-[14px] leading-relaxed">
-      <h1 className="text-[26px] font-bold leading-tight">SeedMap</h1>
-      <p className="mt-2 text-ash">Biomes and structures for every Minecraft Java Edition seed, from Beta 1.7 to 26.4. Everything is generated on this computer.</p>
-      <h2 className="mt-5 font-semibold">Shortcuts</h2>
+    <div className="text-[14px] leading-relaxed">
+      <div className="px-5 pb-4 pt-5">
+        <h1 className="text-[26px] font-bold leading-tight">SeedMap</h1>
+        <p className="mt-2 text-ash">Biomes and structures for every Minecraft Java Edition seed, from Beta 1.7 to 26.4. Everything is generated on this computer.</p>
+      </div>
+      {updates}
+      <div className="border-t border-stone px-5 py-4">
+      <h2 className="font-semibold">Shortcuts</h2>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
         <dt className="tnum text-bone">Ctrl L</dt><dd className="text-ash">Edit the seed</dd>
         <dt className="tnum text-bone">Ctrl F</dt><dd className="text-ash">Find seeds</dd>
@@ -383,6 +399,7 @@ function About() {
       <p className="mt-1 text-[13px] text-ash">
         World generation by cubiomes, © 2020 Cubitect, through xpple's fork, which adds 1.21.5 to 26.4. The fork includes ScriptLine's loot library and cJSON by Dave Gamble. All are used under the MIT License. Minecraft is a trademark of Mojang Synergies AB; SeedMap is not affiliated with Mojang or Microsoft.
       </p>
+      </div>
     </div>
   );
 }
