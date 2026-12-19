@@ -24,7 +24,9 @@
   -webkit-font-smoothing: antialiased;
 }
 
-html, body, #root { height: 100%; margin: 0; overflow: hidden; }
+/* The app is a fixed screen, never a scrolling page: `clip` (unlike `hidden`) means
+   focus, find-in-page or scroll restoration can't scroll the whole app out of view. */
+html, body, #root { height: 100%; margin: 0; overflow: hidden; overflow: clip; }
 
 .tnum { font-variant-numeric: tabular-nums; }
 

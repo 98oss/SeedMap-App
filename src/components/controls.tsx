@@ -8,7 +8,7 @@ export function Toggle({ checked, onChange, label, hint, leading }: {
   leading?: ReactNode;
 }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-slab">
+    <label className="relative flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-slab">
       {leading}
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[14px]">{label}</span>
