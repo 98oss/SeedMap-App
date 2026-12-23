@@ -20,7 +20,13 @@ export interface VersionInfo { id: number; name: string; noise_based: boolean }
 export interface BiomeInfo { id: number; key: string; name: string; color: [number, number, number]; dimension: number }
 export interface StructureTypeInfo { kind: StructureKind; name: string; dim: Dim; regionBlocks: number }
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
-export interface KindResult { kind: StructureKind; hits: [number, number][]; tooMany: boolean }
+export interface KindResult {
+  kind: StructureKind;
+  hits: [number, number][];
+  tooMany: boolean;
+  /** End Cities only, one per hit: where the city's End Ship is, or null. */
+  ships?: ([number, number] | null)[];
+}
 
 export interface Place { dim: Dim; x: number; y: number; z: number }
 export interface PlayerInfo {

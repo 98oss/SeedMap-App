@@ -1,1 +1,1 @@
-- Waypoints. Right-click the map, or use Waypoint on the pin card, to save a place with a name, colour and optional Y. They're drawn on the map with their names and listed in the new Waypoints panel, where you can edit, hide, delete or jump to them, across all three dimensions. Waypoints are saved for each seed.
+- End Cities with a ship now stand out: they get a gold ring and a ship icon, and their popup gives the ship's coordinates, where the elytra is, with a /tp straight to it. Under Structures in the End, Only cities with a ship hides the rest.

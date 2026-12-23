@@ -37,6 +37,8 @@ export interface Settings {
   savedPlayers: boolean;
   /** Hatch the chunks marked as searched. */
   searched: boolean;
+  /** Hide End Cities without a ship. */
+  endShipsOnly: boolean;
   /** Draw waypoints on the map. */
   waypoints: boolean;
   /** Look for a newer release on GitHub a few seconds after launch. */
@@ -62,6 +64,7 @@ const DEFAULTS: Settings = {
   savedPlayers: true,
   searched: true,
   waypoints: true,
+  endShipsOnly: false,
   autoUpdate: true,
 };
 
@@ -404,6 +407,7 @@ export default function App() {
             showExplored={settings.savedExplored}
             showPlayers={settings.savedPlayers}
             showSearched={settings.searched}
+            endShipsOnly={settings.endShipsOnly}
             waypoints={waypoints.list}
             showWaypoints={settings.waypoints}
             onAddWaypoint={addWaypoint}

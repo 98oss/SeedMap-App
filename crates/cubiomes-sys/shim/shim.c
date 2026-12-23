@@ -7,6 +7,7 @@
 #include "finders.h"
 #include "util.h"
 #include "biomes.h"
+#include "features/end_city.h"
 
 static int to_cb(int sm)
 {
@@ -131,6 +132,23 @@ int sm_struct_viable(int sm, SmGen *s, int x, int z)
         if (!isViableEndCityTerrain(g, &s->sn, x, z)) return 0;
     }
     return 1;
+}
+
+int sm_end_city_ship(uint64_t seed, int block_x, int block_z, int *ship_x, int *ship_z)
+{
+    Piece *pieces = malloc(sizeof(Piece) * END_CITY_PIECES_MAX);
+    if (!pieces) return 0;
+    int n = getEndCityPieces(pieces, seed, block_x >> 4, block_z >> 4);
+    int found = 0;
+    for (int i = 0; i < n; i++) {
+        if (pieces[i].type != END_SHIP) continue;
+        *ship_x = (pieces[i].bb0.x + pieces[i].bb1.x) / 2;
+        *ship_z = (pieces[i].bb0.z + pieces[i].bb1.z) / 2;
+        found = 1;
+        break;
+    }
+    free(pieces);
+    return found;
 }
 
 int sm_strongholds(SmGen *s, int max, int *out_x, int *out_z)

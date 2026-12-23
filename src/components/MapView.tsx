@@ -47,6 +47,8 @@ interface Props {
   showExplored: boolean;
   showPlayers: boolean;
   showSearched: boolean;
+  /** Hide End Cities that have no ship. */
+  endShipsOnly: boolean;
   waypoints: Waypoint[];
   showWaypoints: boolean;
   onAddWaypoint(x: number, z: number): void;
@@ -631,7 +633,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
 
   useEffect(() => {
     refreshStructures();
-  }, [worldKey, layers.join(","), structureTypes]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [worldKey, layers.join(","), structureTypes, props.endShipsOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Spawn + strongholds (Overworld only).
   useEffect(() => {
@@ -660,11 +662,30 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     };
   }, [worldKey, showSpawn, showStrongholds, savedId, saved?.matches]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function makeMarker(kind: MarkerKind, title: string, x: number, z: number, zOffset = 0) {
+  function makeMarker(kind: MarkerKind, title: string, x: number, z: number, zOffset = 0, extra: () => HTMLElement[] = () => []) {
     const icon = L.divIcon({ html: markerHtml(kind), className: "", iconSize: [22, 22], iconAnchor: [11, 11] });
     const mk = L.marker(toLatLng(x + 0.5, z + 0.5), { icon, title, zIndexOffset: zOffset, keyboard: false });
-    mk.bindPopup(() => popupContent(title, x, z), { closeButton: false, offset: [0, -6] });
+    mk.bindPopup(() => popupContent(title, x, z, extra()), { closeButton: false, offset: [0, -6] });
     return mk;
+  }
+
+  /** Popup lines for an End City's ship: where the elytra is, and a /tp straight to it. */
+  function shipExtra(sx: number, sz: number) {
+    return () => {
+      const line = document.createElement("div");
+      line.className = "tnum text-[12px] text-ash";
+      line.textContent = `Ship with elytra at X ${fmt.format(sx)}   Z ${fmt.format(sz)}`;
+      const b = document.createElement("button");
+      b.className = "btn text-[12px] py-1";
+      b.textContent = "Copy /tp to the ship";
+      b.onclick = () => {
+        navigator.clipboard.writeText(tpCommand({ x: sx, y: null, z: sz })).then(
+          () => (b.textContent = "Copied"),
+          () => (b.textContent = "Copy failed"),
+        );
+      };
+      return [line, b];
+    };
   }
 
   function popupContent(title: string, x: number, z: number, extra: HTMLElement[] = [], y: number | null = null, extraFirst = false) {
@@ -713,14 +734,17 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       else ask.push(t.kind);
     }
     const seq = ++fetchSeq.current;
-    const apply = (hits: { kind: StructureKind; x: number; z: number }[]) => {
+    type Hit = { kind: StructureKind; x: number; z: number; ship?: [number, number] | null };
+    const apply = (hits: Hit[]) => {
       const next = new Map<string, L.Marker>();
       const names = new Map(p.structureTypes.map((t) => [t.kind, t.name]));
       for (const h of hits) {
         const key = `${h.kind}:${h.x}:${h.z}`;
         let mk = markers.current.get(key);
         if (!mk) {
-          mk = makeMarker(h.kind, names.get(h.kind) ?? h.kind, h.x, h.z);
+          mk = h.ship
+            ? makeMarker("end_ship", "End City with a ship", h.x, h.z, 100, shipExtra(h.ship[0], h.ship[1]))
+            : makeMarker(h.kind, h.kind === "end_city" && h.ship === null ? "End City, no ship" : names.get(h.kind) ?? h.kind, h.x, h.z);
           group.addLayer(mk);
         }
         next.set(key, mk);
@@ -736,10 +760,14 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     api.structures(p.world, rect, ask)
       .then((res) => {
         if (seq !== fetchSeq.current) return;
-        const hits: { kind: StructureKind; x: number; z: number }[] = [];
+        const hits: Hit[] = [];
         for (const r of res) {
           status[r.kind] = r.tooMany ? "zoom" : "shown";
-          for (const [x, z] of r.hits) hits.push({ kind: r.kind, x, z });
+          r.hits.forEach(([x, z], i) => {
+            const ship = r.ships ? r.ships[i] ?? null : undefined;
+            if (p.endShipsOnly && r.kind === "end_city" && !ship) return;
+            hits.push({ kind: r.kind, x, z, ship });
+          });
         }
         apply(hits);
         p.onStatus(status);

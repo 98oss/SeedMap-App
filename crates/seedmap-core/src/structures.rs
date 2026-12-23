@@ -152,6 +152,14 @@ pub fn find_in_region(kind: StructureKind, g: &mut Generator, rx: i32, rz: i32) 
     is_viable(kind, g, x, z).then_some((x, z))
 }
 
+/// The End Ship of the End City at (x, z), if it has one: the ship's centre, where
+/// the elytra hangs. City layouts depend only on the seed and chunk.
+pub fn end_city_ship(seed: i64, x: i32, z: i32) -> Option<(i32, i32)> {
+    let (mut sx, mut sz) = (0, 0);
+    let ok = unsafe { cubiomes_sys::sm_end_city_ship(seed as u64, x, z, &mut sx, &mut sz) } != 0;
+    ok.then_some((sx, sz))
+}
+
 /// Inclusive region index ranges overlapping a block rectangle.
 pub fn region_range(cfg: &StructConfig, x0: i32, z0: i32, x1: i32, z1: i32) -> ((i32, i32), (i32, i32)) {
     let rb = cfg.region_blocks();
@@ -259,6 +267,21 @@ mod tests {
             assert!(!r.hits.is_empty(), "{v}: no buried treasure");
             assert!(r.hits.iter().all(|h| h.x.rem_euclid(16) == 9 && h.z.rem_euclid(16) == 9), "{v}: chest not at chunk 9,9");
             eprintln!("{v}: {} buried treasure in {:?}", r.hits.len(), t.elapsed());
+        }
+    }
+
+    /// About a fifth to a third of End Cities have a ship, and it sits within the city.
+    #[test]
+    fn some_end_cities_have_ships() {
+        let key = GenKey { mc: McVersion::newest(), large_biomes: false, dim: Dimension::End, seed: 1234 };
+        let r = find_in_rect(key, StructureKind::EndCity, (-20_000, -20_000, 20_000, 20_000), 100_000).unwrap();
+        let ships: Vec<_> = r.hits.iter().filter_map(|h| end_city_ship(1234, h.x, h.z).map(|s| (h, s))).collect();
+        let share = ships.len() as f64 / r.hits.len() as f64;
+        eprintln!("{} of {} End Cities have a ship ({:.0}%)", ships.len(), r.hits.len(), share * 100.0);
+        assert!(r.hits.len() > 50, "only {} cities", r.hits.len());
+        assert!((0.1..0.6).contains(&share), "ship share {share}");
+        for (h, (sx, sz)) in ships {
+            assert!((sx - h.x).abs() < 160 && (sz - h.z).abs() < 160, "ship {sx},{sz} far from city {},{}", h.x, h.z);
         }
     }
 

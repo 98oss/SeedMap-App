@@ -66,6 +66,8 @@ extern "C" {
     ) -> c_int;
     pub fn sm_struct_viable(stype: c_int, g: *mut SmGen, block_x: c_int, block_z: c_int) -> c_int;
 
+    pub fn sm_end_city_ship(seed: u64, block_x: c_int, block_z: c_int, ship_x: *mut c_int, ship_z: *mut c_int) -> c_int;
+
     pub fn sm_strongholds(g: *mut SmGen, max: c_int, out_x: *mut c_int, out_z: *mut c_int) -> c_int;
     pub fn sm_spawn(g: *const SmGen, exact: c_int, out_x: *mut c_int, out_z: *mut c_int);
     pub fn sm_is_slime_chunk(seed: u64, chunk_x: c_int, chunk_z: c_int) -> c_int;

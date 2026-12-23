@@ -48,6 +48,11 @@ int sm_struct_pos(int stype, int mc, uint64_t seed, int reg_x, int reg_z, int *o
 /* Full viability check (biome + terrain heuristics). g must have the right dim/seed applied. */
 int sm_struct_viable(int stype, SmGen *g, int block_x, int block_z);
 
+/* Whether the End City at block (x, z), as given by sm_struct_pos, has an End Ship.
+ * On 1 writes the ship's centre (where the elytra hangs). The layout depends only
+ * on the seed and chunk, not the version. */
+int sm_end_city_ship(uint64_t seed, int block_x, int block_z, int *ship_x, int *ship_z);
+
 /* Overworld generator required. Writes up to max positions; returns count written. */
 int sm_strongholds(SmGen *g, int max, int *out_x, int *out_z);
 /* Overworld generator required. exact=1 uses the slow accurate search. */

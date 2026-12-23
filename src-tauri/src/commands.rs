@@ -44,8 +44,12 @@ type RegionKey = (i32, bool, i64, StructureKind, i32, i32);
 
 type RegionCache = Arc<Mutex<LruCache<RegionKey, Option<(i32, i32)>>>>;
 
+/// End Ship per End City, keyed by seed and city position.
+type ShipCache = Arc<Mutex<LruCache<(i64, i32, i32), Option<(i32, i32)>>>>;
+
 pub struct AppState {
     regions: RegionCache,
+    ships: ShipCache,
     strongholds: Arc<Mutex<LruCache<(i32, bool, i64), Vec<(i32, i32)>>>>,
     searches: Mutex<HashMap<u32, Arc<AtomicBool>>>,
     next_search: AtomicU32,
@@ -60,6 +64,7 @@ impl AppState {
         let threads = cores.saturating_sub(2).max(1);
         AppState {
             regions: Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(500_000).unwrap()))),
+            ships: Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(50_000).unwrap()))),
             strongholds: Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(64).unwrap()))),
             searches: Mutex::new(HashMap::new()),
             next_search: AtomicU32::new(1),
@@ -163,6 +168,9 @@ pub struct KindResult {
     kind: StructureKind,
     hits: Vec<[i32; 2]>,
     too_many: bool,
+    /// End Cities only, one per hit: the city's End Ship, or null when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ships: Vec<Option<[i32; 2]>>,
 }
 
 const MAX_REGIONS_PER_KIND: usize = 6000;
@@ -179,7 +187,20 @@ pub async fn get_structures(
 ) -> CmdResult<Vec<KindResult>> {
     let key = world.key()?;
     let cache = state.regions.clone();
-    blocking(move || Ok(kinds.iter().map(|&k| structures_for(&cache, key, k, rect)).collect())).await
+    let ships = state.ships.clone();
+    blocking(move || {
+        Ok(kinds
+            .iter()
+            .map(|&k| {
+                let mut r = structures_for(&cache, key, k, rect);
+                if k == StructureKind::EndCity {
+                    r.ships = ships_for(&ships, key.seed, &r.hits);
+                }
+                r
+            })
+            .collect())
+    })
+    .await
 }
 
 /// Run CPU-heavy work off the async executor.
@@ -187,8 +208,28 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + '
     tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
 }
 
+/// Which End Cities have a ship. Building a city's layout is cheap, but cached anyway
+/// since the same cities come back on every pan.
+fn ships_for(cache: &ShipCache, seed: i64, hits: &[[i32; 2]]) -> Vec<Option<[i32; 2]>> {
+    let mut out: Vec<Option<Option<(i32, i32)>>> = {
+        let mut c = cache.lock().unwrap();
+        hits.iter().map(|&[x, z]| c.get(&(seed, x, z)).copied()).collect()
+    };
+    let todo: Vec<usize> = (0..hits.len()).filter(|&i| out[i].is_none()).collect();
+    let computed: Vec<(usize, Option<(i32, i32)>)> = todo
+        .par_iter()
+        .map(|&i| (i, structures::end_city_ship(seed, hits[i][0], hits[i][1])))
+        .collect();
+    let mut c = cache.lock().unwrap();
+    for (i, ship) in computed {
+        c.put((seed, hits[i][0], hits[i][1]), ship);
+        out[i] = Some(ship);
+    }
+    out.into_iter().map(|s| s.flatten().map(|(x, z)| [x, z])).collect()
+}
+
 fn structures_for(regions: &RegionCache, key: GenKey, kind: StructureKind, r: Rect) -> KindResult {
-    let empty = |too_many| KindResult { kind, hits: vec![], too_many };
+    let empty = |too_many| KindResult { kind, hits: vec![], too_many, ships: vec![] };
     let Some(cfg) = kind.config(key.mc) else { return empty(false) };
     if cfg.dim != key.dim {
         return empty(false);
@@ -247,7 +288,7 @@ fn structures_for(regions: &RegionCache, key: GenKey, kind: StructureKind, r: Re
         .filter(|&(x, z)| x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)
         .map(|(x, z)| [x, z])
         .collect();
-    KindResult { kind, hits, too_many: false }
+    KindResult { kind, hits, too_many: false, ships: vec![] }
 }
 
 #[tauri::command]

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Copy, Dices, ImageDown, SquareCheckBig } from "lucide-react";
 import type { Dim, StructureKind, StructureTypeInfo, VersionInfo } from "../lib/api";
 import { MarkerSwatch } from "../lib/structures";
@@ -159,14 +159,26 @@ export function WorldPanel(p: Props) {
         ) : (
           <div className="-mx-2 flex flex-col">
             {available.map((t) => (
-              <Toggle
-                key={t.kind}
-                leading={<MarkerSwatch kind={t.kind} />}
-                checked={s.layers.includes(t.kind)}
-                onChange={(on) => toggleLayer(t.kind, on)}
-                label={t.name}
-                hint={s.layers.includes(t.kind) && p.status[t.kind] === "zoom" ? "Zoom in to show" : undefined}
-              />
+              <Fragment key={t.kind}>
+                <Toggle
+                  leading={<MarkerSwatch kind={t.kind} />}
+                  checked={s.layers.includes(t.kind)}
+                  onChange={(on) => toggleLayer(t.kind, on)}
+                  label={t.name}
+                  hint={s.layers.includes(t.kind) && p.status[t.kind] === "zoom" ? "Zoom in to show" : undefined}
+                />
+                {t.kind === "end_city" && s.layers.includes("end_city") && (
+                  <div className="pl-6">
+                    <Toggle
+                      leading={<MarkerSwatch kind="end_ship" />}
+                      checked={s.endShipsOnly}
+                      onChange={(endShipsOnly) => update({ endShipsOnly })}
+                      label="Only cities with a ship"
+                      hint="Cities with a ship have a gold ring"
+                    />
+                  </div>
+                )}
+              </Fragment>
             ))}
           </div>
         )}
