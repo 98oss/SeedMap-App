@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Copy, Dices, ImageDown, SquareCheckBig } from "lucide-react";
+import { Copy, Dices, ImageDown, Lock, SquareCheckBig } from "lucide-react";
 import type { Dim, StructureKind, StructureTypeInfo, VersionInfo } from "../lib/api";
 import { MarkerSwatch } from "../lib/structures";
 import { Field, Section, Segmented, Toggle } from "./controls";
@@ -34,6 +34,26 @@ const Y_MODES: { value: YMode; label: string }[] = [
   { value: "sea", label: "Y 63" },
   { value: "deep", label: "Caves" },
 ];
+
+/** Locked slot for The Sift, Minecraft's announced fourth dimension. */
+function SiftTeaser() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="sift -mt-1">
+      <button type="button" aria-expanded={open} aria-controls="sift-info" onClick={() => setOpen(!open)}>
+        <span className="sift-swatch" aria-hidden />
+        <span className="flex-1 text-left">The Sift</span>
+        <span className="text-[12px] font-normal text-ash">Coming 2027</span>
+        <Lock size={13} aria-hidden />
+      </button>
+      {open && (
+        <p id="sift-info" className="px-3 pb-3 text-[12px] leading-relaxed text-ash">
+          Minecraft's fourth dimension, announced by Mojang for Java Edition in 2027. SeedMap will map it once it's in the game.
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function WorldPanel(p: Props) {
   const { settings: s, update } = p;
@@ -107,12 +127,13 @@ export function WorldPanel(p: Props) {
           <Field label="Java Edition version">
             <select className="field" value={s.mc} onChange={(e) => update({ mc: Number(e.target.value) })}>
               {p.versions.map((v) => (
-                <option key={v.id} value={v.id}>{v.name}</option>
+                <option key={v.id} value={v.id}>{v.label ?? v.name}</option>
               ))}
             </select>
           </Field>
           <p className="-mt-1.5 text-[12px] text-ash">Each entry also covers the patch releases after it.</p>
           <Segmented label="Dimension" value={s.dim} options={DIMS} onChange={(dim) => update({ dim })} />
+          <SiftTeaser />
           {s.dim === "overworld" && (
             <Toggle checked={s.largeBiomes} onChange={(largeBiomes) => update({ largeBiomes })} label="Large biomes" />
           )}
@@ -138,6 +159,20 @@ export function WorldPanel(p: Props) {
               checked={s.slime}
               onChange={(slime) => update({ slime })}
               label="Slime chunks"
+            />
+          </div>
+        </Section>
+      )}
+
+      {s.dim === "end" && (
+        <Section title="Markers">
+          <div className="-mx-2 flex flex-col">
+            <Toggle
+              leading={<MarkerSwatch kind="gateway" />}
+              checked={s.gateways}
+              onChange={(gateways) => update({ gateways })}
+              label="End gateways"
+              hint="Numbered in the order they open, with a line to where each leads"
             />
           </div>
         </Section>

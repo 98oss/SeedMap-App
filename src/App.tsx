@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Flag, Info, Layers, Search } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -13,8 +13,12 @@ import { SavedWorld } from "./components/SavedWorld";
 import { SearchPanel } from "./components/SearchPanel";
 import { UpdateBanner, UpdatesSection } from "./components/Updates";
 import { useUpdater } from "./lib/updater";
-import { useWaypoints, type Waypoint } from "./lib/waypoints";
+import { homeOf, useWaypoints, type Waypoint } from "./lib/waypoints";
 import { WaypointsPanel } from "./components/WaypointsPanel";
+import { NearbySearch } from "./components/NearbySearch";
+
+// three.js is large, so the 3D view loads the first time it opens.
+const Terrain3D = lazy(() => import("./components/Terrain3D"));
 
 export type YMode = "surface" | "sea" | "deep";
 
@@ -41,6 +45,8 @@ export interface Settings {
   endShipsOnly: boolean;
   /** Draw waypoints on the map. */
   waypoints: boolean;
+  /** The End's main-island gateways and where they lead. */
+  gateways: boolean;
   /** Look for a newer release on GitHub a few seconds after launch. */
   autoUpdate: boolean;
   /** Bumped when a release should move saved settings to new defaults. */
@@ -55,7 +61,7 @@ const DEFAULTS: Settings = {
   largeBiomes: false,
   yMode: "surface",
   shading: true,
-  layers: ["village", "outpost", "mansion", "monument", "ancient_city", "abandoned_camp", "desert_pyramid", "jungle_temple", "swamp_hut", "igloo", "fortress", "bastion", "end_city"],
+  layers: ["village", "outpost", "mansion", "monument", "ancient_city", "abandoned_camp", "desert_pyramid", "jungle_temple", "swamp_hut", "igloo", "fortress", "bastion", "end_city", "end_gateway"],
   slime: false,
   strongholds: true,
   spawn: true,
@@ -64,6 +70,7 @@ const DEFAULTS: Settings = {
   savedPlayers: true,
   searched: true,
   waypoints: true,
+  gateways: true,
   endShipsOnly: false,
   autoUpdate: true,
 };
@@ -87,6 +94,7 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [opened, setOpened] = useState<OpenedWorld | null>(null);
   const [opening, setOpening] = useState(false);
+  const [view3d, setView3d] = useState<{ x: number; z: number } | null>(null);
   const mapRef = useRef<MapHandle>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -115,10 +123,13 @@ export default function App() {
     if (at) addWaypoint(at.x, at.z);
   }
 
-  function goToWaypoint(w: Waypoint) {
+  function goToWaypoint(w: Waypoint, zoom?: number) {
     if (w.dim !== settings.dim) update({ dim: w.dim });
-    setTimeout(() => mapRef.current?.goTo(w.x + 0.5, w.z + 0.5), 50);
+    setTimeout(() => mapRef.current?.goTo(w.x + 0.5, w.z + 0.5, zoom), 50);
   }
+
+  /** Seed the map was last centred for, so home only takes over when a seed loads. */
+  const centredFor = useRef<string | null>(null);
 
   useEffect(() => save("settings", settings), [settings]);
   useEffect(() => save("recent", recent), [recent]);
@@ -193,9 +204,13 @@ export default function App() {
         update({ worldPath: o.info.path });
         if (opts.apply) {
           applyWorld(o);
-          // Start where the owner (or first player) stands, else at spawn.
+          // Start at the seed's home, else where the owner (or first player) stands, else at spawn.
+          const home = o.info.seed ? homeOf(o.info.seed) : null;
           const pl = o.info.players.find((p) => p.owner && p.pos) ?? o.info.players.find((p) => p.pos);
-          const at = pl?.pos ?? (o.info.spawn ? { dim: "overworld" as Dim, x: o.info.spawn[0], z: o.info.spawn[2] } : null);
+          const at = home
+            ? { dim: home.dim, x: home.x + 0.5, z: home.z + 0.5 }
+            : pl?.pos ?? (o.info.spawn ? { dim: "overworld" as Dim, x: o.info.spawn[0], z: o.info.spawn[2] } : null);
+          if (o.info.seed) centredFor.current = o.info.seed;
           if (at) {
             update({ dim: at.dim });
             setTimeout(() => mapRef.current?.goTo(at.x, at.z, -1), 50);
@@ -307,6 +322,20 @@ export default function App() {
   );
 
   const ready = !!settings.seed && !!settings.mc;
+  // The 3D view covers the Overworld and End from 1.9 (the Nether has a roof).
+  const v19 = versions.find((v) => v.name === "1.9")?.id ?? Infinity;
+  const can3d = settings.dim !== "nether" && settings.mc >= v19;
+  useEffect(() => {
+    if (!can3d) setView3d(null);
+  }, [can3d]);
+
+  // A seed with a home waypoint opens there: on launch, and whenever the seed changes.
+  useEffect(() => {
+    if (!ready || centredFor.current === settings.seed) return;
+    centredFor.current = settings.seed;
+    const home = homeOf(settings.seed);
+    if (home) goToWaypoint(home, -1);
+  }, [ready, settings.seed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="flex h-full">
@@ -402,6 +431,7 @@ export default function App() {
             showSlime={settings.slime}
             showStrongholds={settings.strongholds}
             showSpawn={settings.spawn}
+            showGateways={settings.gateways}
             saved={saved}
             showTerrain={settings.savedTerrain}
             showExplored={settings.savedExplored}
@@ -411,6 +441,8 @@ export default function App() {
             waypoints={waypoints.list}
             showWaypoints={settings.waypoints}
             onAddWaypoint={addWaypoint}
+            onView3D={can3d ? (x, z) => setView3d({ x, z }) : undefined}
+            onGoHome={() => waypoints.home && goToWaypoint(waypoints.home, Math.max(mapRef.current?.zoom() ?? -1, -1))}
             onEditWaypoint={(id) => {
               setTab("waypoints");
               setEditingWaypoint(id);
@@ -420,6 +452,36 @@ export default function App() {
           />
         ) : (
           <div className="grid h-full place-items-center text-ash">Loading world generator…</div>
+        )}
+        {ready && view3d && (
+          <Suspense fallback={<div className="absolute inset-0 z-[700] grid place-items-center bg-void text-ash">Loading the 3D view…</div>}>
+            <Terrain3D
+              world={world}
+              y={y}
+              biomes={biomes}
+              at={view3d}
+              layers={settings.layers}
+              structureTypes={structureTypes}
+              waypoints={waypoints.list}
+              showWaypoints={settings.waypoints}
+              onClose={() => setView3d(null)}
+            />
+          </Suspense>
+        )}
+        {ready && (
+          <NearbySearch
+            world={world}
+            y={y}
+            biomes={biomes}
+            structureTypes={structureTypes}
+            origin={() => {
+              const pin = mapRef.current?.pinned();
+              if (pin) return { ...pin, pin: true };
+              const c = mapRef.current?.center();
+              return c ? { ...c, pin: false } : null;
+            }}
+            goTo={(x, z) => mapRef.current?.pinAt(x, z)}
+          />
         )}
         <UpdateBanner updater={updater} showNotes={() => setTab("about")} />
         {toast && (
@@ -437,13 +499,14 @@ function About({ updates }: { updates: ReactNode }) {
     <div className="text-[14px] leading-relaxed">
       <div className="px-5 pb-4 pt-5">
         <h1 className="text-[26px] font-bold leading-tight">SeedMap</h1>
-        <p className="mt-2 text-ash">Biomes and structures for every Minecraft Java Edition seed, from Beta 1.7 to 26.4. Everything is generated on this computer.</p>
+        <p className="mt-2 text-ash">Biomes and structures for every Minecraft Java Edition seed, from Beta 1.7 to 26.4.1. Everything is generated on this computer.</p>
       </div>
       {updates}
       <div className="border-t border-stone px-5 py-4">
       <h2 className="font-semibold">Shortcuts</h2>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
         <dt className="tnum text-bone">Ctrl L</dt><dd className="text-ash">Edit the seed</dd>
+        <dt className="tnum text-bone">Ctrl K</dt><dd className="text-ash">Find a biome, spawner or structure nearby</dd>
         <dt className="tnum text-bone">Ctrl F</dt><dd className="text-ash">Find seeds</dd>
         <dt className="tnum text-bone">+ and −</dt><dd className="text-ash">Zoom the map</dd>
         <dt className="tnum text-bone">Arrow keys</dt><dd className="text-ash">Pan the map</dd>

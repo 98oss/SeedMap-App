@@ -7,7 +7,11 @@
 #include "finders.h"
 #include "util.h"
 #include "biomes.h"
+#include "terrainnoise.h"
 #include "features/end_city.h"
+#include "features/fortress.h"
+#include "features/stronghold.h"
+#include "features/mineshaft.h"
 
 static int to_cb(int sm)
 {
@@ -32,6 +36,7 @@ static int to_cb(int sm)
     case SM_TRAIL_RUINS:     return Trail_Ruins;
     case SM_TRIAL_CHAMBERS:  return Trial_Chambers;
     case SM_ABANDONED_CAMP:  return Abandoned_Camp;
+    case SM_END_GATEWAY:     return End_Gateway;
     default:                 return -1;
     }
 }
@@ -132,6 +137,170 @@ int sm_struct_viable(int sm, SmGen *s, int x, int z)
         if (!isViableEndCityTerrain(g, &s->sn, x, z)) return 0;
     }
     return 1;
+}
+
+int sm_end_gateways(int mc, uint64_t seed, int *out)
+{
+    if (mc < MC_1_9) return 0;
+    Pos src[20];
+    getFixedEndGateways(mc, seed, src);
+
+    EndNoise en;
+    SurfaceNoise sn;
+    int linked = mc > MC_1_12;
+    if (linked) {
+        setEndSeed(&en, mc, seed);
+        initSurfaceNoise(&sn, DIM_END, seed, mc);
+    }
+    for (int i = 0; i < 20; i++) {
+        int *o = out + i * 6;
+        o[0] = src[i].x;
+        o[1] = src[i].z;
+        o[2] = 0; o[3] = 0; o[4] = -1; o[5] = 0;
+        if (!linked) continue;
+        Pos dst = getLinkedGatewayPos(&en, &sn, seed, src[i]);
+        float y = 0;
+        mapEndSurfaceHeight(&y, &en, &sn, dst.x, dst.z, 1, 1, 1, 0);
+        mapEndIslandHeight(&y, &en, seed, dst.x, dst.z, 1, 1, 1);
+        if (y < 1) {
+            /* No land where the search ended: the game builds a small island
+             * at the search point, with its top at y 75. */
+            getLinkedGatewayChunk(&en, &sn, seed, src[i], &dst);
+            y = 75;
+            o[5] = 1;
+        }
+        o[2] = dst.x;
+        o[3] = dst.z;
+        o[4] = (int) y;
+    }
+    return 20;
+}
+
+int sm_terrain_heights(int mc, uint32_t flags, int dim, uint64_t seed,
+                       int x0, int z0, int w, int h, int step, int16_t *out)
+{
+    if (dim == DIM_NETHER || w <= 0 || h <= 0 || step <= 0) return 1;
+    if (dim == DIM_END && mc < MC_1_9) return 1;
+
+    TerrainNoise *tn = calloc(1, sizeof(TerrainNoise));
+    if (!tn) return 2;
+    setupTerrainNoise(tn, mc, flags);
+    initTerrainNoise(tn, seed, dim);
+
+    int modern = mc >= MC_1_18 && dim == DIM_OVERWORLD;
+    int cw = dim == DIM_END ? 8 : 4;
+    int ch = dim == DIM_END ? 4 : 8;
+    int ymax = modern ? 48 : 32;           /* cells: 384/8, 256/8, 128/4 */
+    int minY = modern ? -64 : 0;
+    int interp = mc >= MC_1_18 ? INTERP_1_18 : INTERP_PRE_1_18;
+    int yn = ymax + 1;
+
+    /* Columns on the noise-cell lattice that covers the area, filled lazily. */
+    int lx0 = floordiv(x0, cw), lz0 = floordiv(z0, cw);
+    int lw = floordiv(x0 + (w - 1) * step, cw) - lx0 + 2;
+    int lh = floordiv(z0 + (h - 1) * step, cw) - lz0 + 2;
+    int aligned = (x0 % cw == 0) && (z0 % cw == 0) && (step % cw == 0);
+    double *cols = NULL;
+    uint8_t *done = NULL;
+    if (!aligned) {
+        cols = malloc(sizeof(double) * (size_t) lw * lh * yn);
+        done = calloc((size_t) lw * lh, 1);
+        if (!cols || !done) { free(cols); free(done); free(tn); return 2; }
+    }
+    double *one = malloc(sizeof(double) * yn);
+
+    for (int j = 0; j < h; j++) {
+        for (int i = 0; i < w; i++) {
+            int bx = x0 + i * step, bz = z0 + j * step;
+            int cx = floordiv(bx, cw), cz = floordiv(bz, cw);
+            int y;
+            if (aligned) {
+                /* On a cell corner the interpolation is just this column. */
+                sampleNoiseColumn(tn, cx, cz, 0, ymax, one);
+                y = generateColumn(NULL, one, one, one, one, 0, ymax, ch, 0, 0, interp, minY, 1);
+            } else {
+                const double *c[4];
+                for (int k = 0; k < 4; k++) {
+                    int ix = cx - lx0 + (k >> 1), iz = cz - lz0 + (k & 1);
+                    size_t idx = (size_t) ix * lh + iz;
+                    if (!done[idx]) {
+                        sampleNoiseColumn(tn, cx + (k >> 1), cz + (k & 1), 0, ymax, cols + idx * yn);
+                        done[idx] = 1;
+                    }
+                    c[k] = cols + idx * yn;
+                }
+                double px = (bx - cx * cw) / (double) cw;
+                double pz = (bz - cz * cw) / (double) cw;
+                /* c[0]=(0,0) c[1]=(0,1) c[2]=(1,0) c[3]=(1,1) in (x,z) */
+                y = generateColumn(NULL, c[0], c[1], c[2], c[3], 0, ymax, ch, px, pz, interp, minY, 1);
+            }
+            out[j * w + i] = (int16_t) y;
+        }
+    }
+    free(one);
+    free(cols);
+    free(done);
+    free(tn);
+    return 0;
+}
+
+/* Centres of the structure pieces of one type, for the spawner searches. */
+#define SM_PIECES_MAX 1024
+
+static int piece_centres(const Piece *p, int n, int type, int need_spider, int *out, int max)
+{
+    int k = 0;
+    for (int i = 0; i < n && k < max; i++) {
+        if (p[i].type != type) continue;
+        if (need_spider && !((p[i].additionalData >> 1) & 1)) continue;
+        out[2*k]   = (p[i].bb0.x + p[i].bb1.x) / 2;
+        out[2*k+1] = (p[i].bb0.z + p[i].bb1.z) / 2;
+        k++;
+    }
+    return k;
+}
+
+int sm_fortress_spawners(int mc, uint64_t seed, int block_x, int block_z, int *out, int max)
+{
+    Piece *p = malloc(sizeof(Piece) * SM_PIECES_MAX);
+    if (!p) return 0;
+    int n = getFortressPieces(p, SM_PIECES_MAX, mc, seed, block_x >> 4, block_z >> 4);
+    int k = piece_centres(p, n, BRIDGE_SPAWNER, 0, out, max);
+    free(p);
+    return k;
+}
+
+int sm_stronghold_portal(int mc, uint64_t seed, int block_x, int block_z, int *x, int *z)
+{
+    Piece *p = malloc(sizeof(Piece) * SM_PIECES_MAX);
+    if (!p) return 0;
+    int n = getStrongholdPieces(p, SM_PIECES_MAX, mc, seed, block_x >> 4, block_z >> 4);
+    int out[2];
+    int k = piece_centres(p, n, SH_PORTAL_ROOM, 0, out, 1);
+    free(p);
+    if (k) { *x = out[0]; *z = out[1]; }
+    return k;
+}
+
+int sm_mineshafts(int mc, uint64_t seed, int cx0, int cz0, int cx1, int cz1, int *out, int max)
+{
+    Pos *pos = malloc(sizeof(Pos) * (max > 0 ? max : 1));
+    if (!pos) return 0;
+    int n = getMineshafts(mc, seed, cx0, cz0, cx1, cz1, pos, max);
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) { out[2*i] = pos[i].x; out[2*i+1] = pos[i].z; }
+    free(pos);
+    return n;
+}
+
+int sm_mineshaft_spiders(int mc, uint64_t seed, int block_x, int block_z, int *out, int max)
+{
+    Piece *p = malloc(sizeof(Piece) * SM_PIECES_MAX);
+    if (!p) return 0;
+    int n = getMineshaftPieces(p, SM_PIECES_MAX, mc, seed, block_x >> 4, block_z >> 4);
+    int k = piece_centres(p, n, MS_CORRIDOR, 1, out, max);
+    free(p);
+    return k;
 }
 
 int sm_end_city_ship(uint64_t seed, int block_x, int block_z, int *ship_x, int *ship_z)

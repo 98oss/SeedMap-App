@@ -12,6 +12,8 @@ export interface Waypoint {
   color: string;
   visible: boolean;
   created: number;
+  /** The map opens here when this seed loads. At most one per seed. */
+  home?: boolean;
 }
 
 /** Distinct on the biome map and from each other. */
@@ -36,6 +38,11 @@ function read(seed: string): Waypoint[] {
   } catch {
     return [];
   }
+}
+
+/** The seed's home waypoint, read straight from storage (for a seed that isn't loaded yet). */
+export function homeOf(seed: string): Waypoint | null {
+  return read(seed).find((w) => w.home) ?? null;
 }
 
 export function tpCommand(w: { x: number; y: number | null; z: number }) {
@@ -76,8 +83,11 @@ export function useWaypoints(seed: string) {
   const update = useCallback((id: string, patch: Partial<Waypoint>) => setList((l) => l.map((w) => (w.id === id ? { ...w, ...patch } : w))), []);
   const remove = useCallback((id: string) => setList((l) => l.filter((w) => w.id !== id)), []);
   const setAllVisible = useCallback((dim: Dim, visible: boolean) => setList((l) => l.map((w) => (w.dim === dim ? { ...w, visible } : w))), []);
+  /** Make `id` the home, or clear the home with null. */
+  const setHome = useCallback((id: string | null) => setList((l) => l.map((w) => ({ ...w, home: w.id === id ? true : undefined }))), []);
+  const home = list.find((w) => w.home) ?? null;
 
-  return { list, add, update, remove, setAllVisible };
+  return { list, home, add, update, remove, setAllVisible, setHome };
 }
 
 export type WaypointStore = ReturnType<typeof useWaypoints>;

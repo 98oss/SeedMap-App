@@ -3,12 +3,14 @@
 
 pub mod biomes;
 pub mod generator;
+pub mod nearby;
 pub mod render;
 pub mod search;
 pub mod seed;
 pub mod slime;
 pub mod spawn;
 pub mod structures;
+pub mod terrain;
 pub mod tile;
 pub mod version;
 

@@ -1,1 +1,8 @@
-- End Cities with a ship now stand out: they get a gold ring and a ship icon, and their popup gives the ship's coordinates, where the elytra is, with a /tp straight to it. Under Structures in the End, Only cities with a ship hides the rest.
+- Find things near you: the search bar at the top of the map (Ctrl K) finds the nearest biomes, structures and spawners to the pin, or to the middle of the map. Spawners covered: blaze (Nether Fortresses), silverfish (Stronghold portal rooms), cave spider (Mineshafts) and trial spawners. Dungeon spawners can't be worked out from the seed, so they aren't listed.
+- 3D view: see the land around the pin in 3D, with the real ground shape from the seed, natural colours, snowy peaks, sea-level water, and your structures and waypoints. Open it from the cube button under the zoom buttons, from the pin, or by right-clicking the map. Works in the Overworld and the End.
+- Home waypoint: turn on Home for a waypoint and the map opens there whenever that seed loads. The house button on the map takes you back.
+- SeedMap now remembers where you were, your pin and your last search, separately for each seed and dimension, so you pick up where you left off. The 3D view remembers its size and height scale.
+- End gateways are on the map. The 20 gateways around the main island are numbered in the order they open, one per dragon kill, with a line out to the outer gateway each one leads to. Click either end for its coordinates and a /tp. Turn them off under Markers in the End.
+- Scattered End Gateways in the End Highlands can be shown under Structures (1.13 and later).
+- The Sift, Minecraft's fourth dimension coming to Java Edition in 2027, has a reserved spot under Dimension. SeedMap will map it once it's in the game.
+- The version list now names 26.4.1 next to 26.4, which generates the same worlds.

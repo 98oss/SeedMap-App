@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use lru::LruCache;
 use rayon::prelude::*;
 use seedmap_core::search::{self, Criterion, SearchMode, SearchParams};
-use seedmap_core::structures::{self, StructureKind};
+use seedmap_core::structures::{self, EndGateway, StructureKind};
+use seedmap_core::{nearby, terrain};
 use seedmap_core::{biomes, parse_seed, render, spawn, with_generator, Dimension, GenKey, McVersion};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -51,7 +52,10 @@ pub struct AppState {
     regions: RegionCache,
     ships: ShipCache,
     strongholds: Arc<Mutex<LruCache<(i32, bool, i64), Vec<(i32, i32)>>>>,
+    gateways: Arc<Mutex<LruCache<(i32, i64), Vec<EndGateway>>>>,
     searches: Mutex<HashMap<u32, Arc<AtomicBool>>>,
+    /// The running "find nearby" search; a new one cancels it.
+    nearby: Mutex<Option<Arc<AtomicBool>>>,
     next_search: AtomicU32,
     search_pool: Arc<rayon::ThreadPool>,
     worlds: Arc<Worlds>,
@@ -66,7 +70,9 @@ impl AppState {
             regions: Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(500_000).unwrap()))),
             ships: Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(50_000).unwrap()))),
             strongholds: Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(64).unwrap()))),
+            gateways: Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(64).unwrap()))),
             searches: Mutex::new(HashMap::new()),
+            nearby: Mutex::new(None),
             next_search: AtomicU32::new(1),
             search_pool: Arc::new(
                 rayon::ThreadPoolBuilder::new()
@@ -86,6 +92,7 @@ impl AppState {
 pub struct VersionInfo {
     id: i32,
     name: String,
+    label: String,
     noise_based: bool,
 }
 
@@ -93,7 +100,7 @@ pub struct VersionInfo {
 pub fn get_versions() -> Vec<VersionInfo> {
     let mut v: Vec<_> = McVersion::all()
         .into_iter()
-        .map(|v| VersionInfo { id: v.0, name: v.name(), noise_based: v.is_noise_based() })
+        .map(|v| VersionInfo { id: v.0, name: v.name(), label: v.label(), noise_based: v.is_noise_based() })
         .collect();
     v.reverse();
     v
@@ -301,6 +308,73 @@ pub async fn get_strongholds(state: State<'_, AppState>, world: World) -> CmdRes
     let v = blocking(move || spawn::strongholds(key, 128).map_err(err)).await?;
     state.strongholds.lock().unwrap().put(ck, v.clone());
     Ok(v.into_iter().map(|(x, z)| [x, z]).collect())
+}
+
+/// The five nearest places with a biome, structure or spawner around block
+/// (x, z). Starting a search cancels the one before it, which then fails
+/// with "cancelled".
+#[tauri::command]
+pub async fn find_nearby(
+    state: State<'_, AppState>,
+    world: World,
+    target: nearby::Target,
+    x: i32,
+    z: i32,
+    y: i32,
+) -> CmdResult<Vec<nearby::Found>> {
+    let key = world.key()?;
+    let flag = Arc::new(AtomicBool::new(false));
+    if let Some(old) = state.nearby.lock().unwrap().replace(flag.clone()) {
+        old.store(true, Ordering::Relaxed);
+    }
+    let f = flag.clone();
+    let found = blocking(move || nearby::find(key, target, x, z, y, 5, &f).map_err(err)).await?;
+    if flag.load(Ordering::Relaxed) {
+        return Err("cancelled".into());
+    }
+    Ok(found)
+}
+
+#[tauri::command]
+pub fn cancel_nearby(state: State<'_, AppState>) {
+    if let Some(old) = state.nearby.lock().unwrap().take() {
+        old.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Ground heights and biomes for the 3D view: a 257×257 grid centred on
+/// block (x, z), `size` blocks across. Sent as bytes, little-endian:
+/// x0, z0, step, n as i32, then n² i16 heights, then n² u8 biome ids.
+#[tauri::command]
+pub async fn terrain_3d(world: World, x: i32, z: i32, size: i32, y: i32) -> CmdResult<tauri::ipc::Response> {
+    let key = world.key()?;
+    if !terrain::supported(key.mc, key.dim) {
+        return Err("The 3D view works in the Overworld and the End, from 1.9 on.".into());
+    }
+    let step = (size.clamp(128, 4096) / 256).max(1);
+    let t = blocking(move || terrain::terrain(key, x, z, 257, step, y).map_err(err)).await?;
+    let mut out = Vec::with_capacity(16 + t.heights.len() * 3);
+    for v in [t.x0, t.z0, t.step, t.n] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for h in &t.heights {
+        out.extend_from_slice(&h.to_le_bytes());
+    }
+    out.extend_from_slice(&t.biomes);
+    Ok(tauri::ipc::Response::new(out))
+}
+
+/// The End's 20 main-island gateways in opening order, with where each leads.
+#[tauri::command]
+pub async fn get_end_gateways(state: State<'_, AppState>, world: World) -> CmdResult<Vec<EndGateway>> {
+    let key = world.key()?;
+    let ck = (key.mc.0, key.seed);
+    if let Some(v) = state.gateways.lock().unwrap().get(&ck) {
+        return Ok(v.clone());
+    }
+    let v = blocking(move || Ok::<_, String>(structures::end_gateways(key.mc, key.seed))).await?;
+    state.gateways.lock().unwrap().put(ck, v.clone());
+    Ok(v)
 }
 
 #[tauri::command]

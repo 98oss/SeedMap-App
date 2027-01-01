@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, Eye, EyeOff, Pencil, Plus, Trash2 } from "lucide-react";
+import { Copy, Eye, EyeOff, Home, Pencil, Plus, Trash2 } from "lucide-react";
 import { fmt, type Dim } from "../lib/api";
 import { DIM_NAMES, WAYPOINT_COLORS, tpCommand, type Waypoint, type WaypointStore } from "../lib/waypoints";
 import { Field, Section, Segmented, Toggle } from "./controls";
@@ -40,7 +40,10 @@ export function WaypointsPanel(p: Props) {
           title={w.dim === p.dim ? "Show on the map" : `Switch to the ${DIM_NAMES[w.dim]} and show it`}
           onClick={() => p.goTo(w)}
         >
-          <span className="block truncate text-[14px]">{w.name}</span>
+          <span className="flex items-center gap-1.5 text-[14px]">
+            <span className="truncate">{w.name}</span>
+            {w.home && <Home size={13} className="flex-none text-glow" aria-label="Home" />}
+          </span>
           <span className="tnum block text-[12px] text-ash">
             {fmt.format(w.x)}{w.y !== null ? `, ${fmt.format(w.y)}` : ""}, {fmt.format(w.z)}
             {w.dim !== p.dim && <span className="ml-2">in the {DIM_NAMES[w.dim]}</span>}
@@ -144,6 +147,14 @@ function Editor({ w, store, done, notify }: { w: Waypoint; store: WaypointStore;
         ))}
       </div>
       <Segmented<Dim> label="Dimension" value={w.dim} onChange={(dim) => set({ dim })} options={DIMS} />
+      <div className="-mx-2">
+        <Toggle
+          checked={!!w.home}
+          onChange={(on) => store.setHome(on ? w.id : null)}
+          label="Home"
+          hint="The map opens here when this seed loads"
+        />
+      </div>
       <div className="flex items-center gap-2">
         <button
           className={`btn py-1 text-[13px] ${confirmDelete ? "btn-danger" : ""}`}

@@ -33,10 +33,12 @@ pub enum StructureKind {
     TrailRuins = 23,
     TrialChambers = 24,
     AbandonedCamp = 25,
+    /// The small gateways scattered over the End Highlands (1.13+).
+    EndGateway = 26,
 }
 
 impl StructureKind {
-    pub const ALL: [StructureKind; 20] = [
+    pub const ALL: [StructureKind; 21] = [
         StructureKind::Village,
         StructureKind::DesertPyramid,
         StructureKind::JungleTemple,
@@ -57,6 +59,7 @@ impl StructureKind {
         StructureKind::Fortress,
         StructureKind::Bastion,
         StructureKind::EndCity,
+        StructureKind::EndGateway,
     ];
 
     pub fn id(self) -> i32 {
@@ -85,6 +88,7 @@ impl StructureKind {
             StructureKind::TrailRuins => "Trail Ruins",
             StructureKind::TrialChambers => "Trial Chambers",
             StructureKind::AbandonedCamp => "Abandoned Camp",
+            StructureKind::EndGateway => "Scattered End Gateway",
         }
     }
 
@@ -158,6 +162,37 @@ pub fn end_city_ship(seed: i64, x: i32, z: i32) -> Option<(i32, i32)> {
     let (mut sx, mut sz) = (0, 0);
     let ok = unsafe { cubiomes_sys::sm_end_city_ship(seed as u64, x, z, &mut sx, &mut sz) } != 0;
     ok.then_some((sx, sz))
+}
+
+/// One of the 20 gateways around the End's main island.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndGateway {
+    /// Block position of the gateway on the main island (it sits at y 75).
+    pub x: i32,
+    pub z: i32,
+    /// Where it leads: the outer gateway's x, z and the ground height under
+    /// it. `None` before 1.13.
+    pub exit: Option<[i32; 3]>,
+    /// No land was found out there, so the game builds a small island for
+    /// the exit (its top is at y 75).
+    pub built_island: bool,
+}
+
+/// The main island's gateways in the order they open, one per dragon kill.
+/// Empty before 1.9, which had none.
+pub fn end_gateways(mc: McVersion, seed: i64) -> Vec<EndGateway> {
+    let mut out = [0i32; 120];
+    let n = unsafe { cubiomes_sys::sm_end_gateways(mc.0, seed as u64, out.as_mut_ptr()) };
+    out.chunks_exact(6)
+        .take(n.max(0) as usize)
+        .map(|g| EndGateway {
+            x: g[0],
+            z: g[1],
+            exit: (g[4] >= 0).then_some([g[2], g[3], g[4]]),
+            built_island: g[5] != 0,
+        })
+        .collect()
 }
 
 /// Inclusive region index ranges overlapping a block rectangle.
@@ -236,6 +271,7 @@ mod tests {
             (StructureKind::TrailRuins, "trail_ruins"),
             (StructureKind::TrialChambers, "trial_chambers"),
             (StructureKind::AbandonedCamp, "abandoned_camp"),
+            (StructureKind::EndGateway, "end_gateway"),
         ];
         assert_eq!(expect.len(), StructureKind::ALL.len());
         for (k, name) in expect {
@@ -283,6 +319,55 @@ mod tests {
         for (h, (sx, sz)) in ships {
             assert!((sx - h.x).abs() < 160 && (sz - h.z).abs() < 160, "ship {sx},{sz} far from city {},{}", h.x, h.z);
         }
+    }
+
+    /// The 20 main-island gateways sit 96 blocks out, each spot used once, and
+    /// each leads to land roughly 1000 blocks further out along the same line.
+    #[test]
+    fn end_gateways_ring_the_main_island() {
+        assert!(end_gateways(McVersion::parse("1.8").unwrap(), 1234).is_empty());
+        let old = end_gateways(McVersion::parse("1.12").unwrap(), 1234);
+        assert_eq!(old.len(), 20);
+        assert!(old.iter().all(|g| g.exit.is_none()));
+
+        for v in ["1.16", "1.21.11", "26.4"] {
+            let mc = McVersion::parse(v).unwrap();
+            for seed in [1234i64, -5_000_000_000, 3122954253559898113, 1, 7920] {
+                let t = std::time::Instant::now();
+                let gs = end_gateways(mc, seed);
+                eprintln!("{v} {seed}: {:?} in {:?}", gs[0], t.elapsed());
+                assert_eq!(gs.len(), 20);
+                let mut spots: Vec<_> = gs.iter().map(|g| (g.x, g.z)).collect();
+                spots.sort();
+                spots.dedup();
+                assert_eq!(spots.len(), 20, "{v}: a spot repeats");
+                for g in &gs {
+                    let r = ((g.x * g.x + g.z * g.z) as f64).sqrt();
+                    assert!((94.0..98.0).contains(&r), "{v}: gateway {g:?} at radius {r}");
+                    let [ex, ez, ey] = g.exit.expect("1.13+ has exits");
+                    let er = ((ex * ex + ez * ez) as f64).sqrt();
+                    assert!((700.0..1400.0).contains(&er), "{v}: exit {ex},{ez} at radius {er}");
+                    let cos = (g.x * ex + g.z * ez) as f64 / (r * er);
+                    assert!(cos > 0.98, "{v}: exit {ex},{ez} not in line with {},{}", g.x, g.z);
+                    assert!(ey > 0, "{v}: exit {ex},{ez} has no ground");
+                }
+            }
+        }
+        // Different seeds open the gateways in a different order.
+        let a = end_gateways(McVersion::newest(), 1);
+        let b = end_gateways(McVersion::newest(), 2);
+        assert_ne!((a[0].x, a[0].z), (b[0].x, b[0].z));
+    }
+
+    #[test]
+    fn finds_scattered_end_gateways_in_the_highlands() {
+        let key = GenKey { mc: McVersion::newest(), large_biomes: false, dim: Dimension::End, seed: 1234 };
+        let r = find_in_rect(key, StructureKind::EndGateway, (-4000, -4000, 4000, 4000), 400_000).unwrap();
+        eprintln!("{} scattered gateways", r.hits.len());
+        assert!(!r.too_many);
+        assert!(r.hits.len() > 20, "only {} scattered gateways", r.hits.len());
+        assert!(r.hits.iter().all(|h| h.x * h.x + h.z * h.z > 1000 * 1000), "a gateway inside the void ring");
+        assert!(!StructureKind::EndGateway.available(McVersion::parse("1.12").unwrap(), Dimension::End));
     }
 
     #[test]

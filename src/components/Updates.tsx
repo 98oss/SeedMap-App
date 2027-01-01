@@ -63,7 +63,7 @@ export function UpdateBanner({ updater, showNotes }: { updater: Updater; showNot
   const idle = updater.state.kind === "available";
 
   return (
-    <div role="status" className="absolute left-4 top-4 z-[550] w-[290px] rounded-[12px] border border-stone bg-deepslate p-3.5 shadow-xl shadow-black/40">
+    <div role="status" className="absolute left-4 top-[64px] z-[550] w-[290px] rounded-[12px] border border-stone bg-deepslate p-3.5 shadow-xl shadow-black/40">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="font-semibold leading-snug">SeedMap {update.version} is available</p>

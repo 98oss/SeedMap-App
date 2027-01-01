@@ -1,12 +1,13 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import L from "leaflet";
-import { Copy, Crosshair, Flag, MapPin, Minus, Plus, Square, SquareCheckBig, Undo2, X } from "lucide-react";
+import { Box, Copy, Crosshair, Flag, Home, MapPin, Minus, Plus, Square, SquareCheckBig, Undo2, X } from "lucide-react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   api, biomeTileUrl, exploredTileUrl, fmt, playerName, slimeTileUrl, terrainTileUrl,
-  type BiomeInfo, type Rect, type StructureKind, type StructureTypeInfo, type World, type WorldInfo,
+  type BiomeInfo, type EndGateway, type Rect, type StructureKind, type StructureTypeInfo, type World, type WorldInfo,
 } from "../lib/api";
 import { markerHtml, type MarkerKind } from "../lib/structures";
-import { save } from "../lib/persist";
+import { loadValue, save } from "../lib/persist";
 import { BRUSHES, SearchedAreas, searchedLayer, type Brush } from "../lib/searched";
 import { Segmented } from "./controls";
 import { tpCommand, type Waypoint } from "../lib/waypoints";
@@ -21,6 +22,7 @@ export interface MapHandle {
   pinned(): { x: number; z: number } | null;
   rect(): Rect;
   center(): { x: number; z: number };
+  zoom(): number;
 }
 
 export type LayerStatus = Partial<Record<StructureKind, "shown" | "zoom">>;
@@ -42,6 +44,8 @@ interface Props {
   showSlime: boolean;
   showStrongholds: boolean;
   showSpawn: boolean;
+  /** End: the 20 main-island gateways and the outer gateways they lead to. */
+  showGateways: boolean;
   saved: SavedLayers | null;
   showTerrain: boolean;
   showExplored: boolean;
@@ -53,6 +57,10 @@ interface Props {
   showWaypoints: boolean;
   onAddWaypoint(x: number, z: number): void;
   onEditWaypoint(id: string): void;
+  /** Jump to the home waypoint, switching dimension if needed. */
+  onGoHome(): void;
+  /** Open the 3D view on block (x, z); undefined where there's no 3D view (the Nether). */
+  onView3D?: (x: number, z: number) => void;
   onStatus(status: LayerStatus): void;
   onNotify(msg: string): void;
 }
@@ -92,6 +100,8 @@ const PIN_ICON = L.divIcon({
   popupAnchor: [0, -30],
 });
 
+const HOME_SVG = renderToStaticMarkup(<Home size={13} strokeWidth={2.6} />);
+
 export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
@@ -118,6 +128,15 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   const [pinBiome, setPinBiome] = useState<{ id: number; name: string } | null>(null);
   const pinRef = useRef(pin);
   pinRef.current = pin;
+  // Where you were and your pin are remembered for each seed and dimension.
+  const placeKey = `${props.world.seed}/${props.world.dim}`;
+  const placeKeyRef = useRef(placeKey);
+  placeKeyRef.current = placeKey;
+  /** Changes the pin and remembers it for this seed and dimension. */
+  function setPinSaved(b: Block | null) {
+    setPin(b);
+    save(`pin:${placeKeyRef.current}`, b);
+  }
 
   // Searched areas: chunks the player has ticked off, saved per seed and dimension.
   const searched = useRef(new SearchedAreas());
@@ -150,6 +169,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       const c = map.current!.getCenter();
       return { x: Math.round(c.lng), z: Math.round(-c.lat) };
     },
+    zoom: () => map.current?.getZoom() ?? -2,
   }));
 
   function viewRect(pad: number): Rect {
@@ -196,6 +216,15 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       timer = window.setTimeout(refreshStructures, 120);
     };
     m.on("moveend zoomend", schedule);
+    // Remember the view a moment after it settles.
+    let saveTimer: number | undefined;
+    m.on("moveend zoomend", () => {
+      window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => {
+        const c = m.getCenter();
+        save(`view:${placeKeyRef.current}`, { x: Math.round(c.lng), z: Math.round(-c.lat), zoom: m.getZoom() });
+      }, 400);
+    });
     m.on("zoomend", () => setZoom(m.getZoom()));
 
     // Cursor readout: show coordinates instantly, biome with latest-wins requests.
@@ -236,7 +265,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
         return;
       }
       const b = blockAt(e.latlng);
-      setPin(b);
+      setPinSaved(b);
       setGoto(`${b.x} ${b.z}`);
     });
 
@@ -257,9 +286,10 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       const content = popupContent("This spot", b.x, b.z, [
         action("Add waypoint here", () => propsRef.current.onAddWaypoint(b.x, b.z), true),
         action("Drop pin here", () => {
-          setPin(b);
+          setPinSaved(b);
           setGoto(`${b.x} ${b.z}`);
         }),
+        ...(propsRef.current.onView3D ? [action("View in 3D", () => propsRef.current.onView3D?.(b.x, b.z))] : []),
       ], null, true);
       L.popup({ closeButton: false, offset: [0, -2] }).setLatLng(toLatLng(b.x + 0.5, b.z + 0.5)).setContent(content).openOn(m);
     });
@@ -271,6 +301,18 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ---------- back to where you were in this seed and dimension ----------
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    const v = loadValue<{ x: number; z: number; zoom: number } | null>(`view:${placeKey}`, null);
+    if (v && Number.isFinite(v.x) && Number.isFinite(v.z)) m.setView(toLatLng(v.x, v.z), Number.isFinite(v.zoom) ? v.zoom : m.getZoom());
+    const p = loadValue<Block | null>(`pin:${placeKey}`, null);
+    const ok = p && Number.isFinite(p.x) && Number.isFinite(p.z);
+    setPin(ok ? { x: p.x, z: p.z } : null);
+    setGoto(ok ? `${p.x} ${p.z}` : "");
+  }, [placeKey]);
 
   // ---------- tile layers follow world settings ----------
   const { world, y, shading, showSlime, showStrongholds, showSpawn, layers, structureTypes, saved, showTerrain, showExplored, showPlayers, showWaypoints } = props;
@@ -323,7 +365,8 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   }, [savedId, world.dim, showPlayers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- waypoints ----------
-  const wpSig = props.waypoints.map((w) => `${w.id}|${w.name}|${w.dim}|${w.x}|${w.y}|${w.z}|${w.color}|${w.visible}`).join(";");
+  const wpSig = props.waypoints.map((w) => `${w.id}|${w.name}|${w.dim}|${w.x}|${w.y}|${w.z}|${w.color}|${w.visible}|${w.home}`).join(";");
+  const home = props.waypoints.find((w) => w.home) ?? null;
   useEffect(() => {
     const group = waypointLayer.current;
     if (!group) return;
@@ -332,14 +375,16 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     for (const w of props.waypoints) {
       if (w.dim !== world.dim || !w.visible) continue;
       const el = document.createElement("div");
-      el.className = "sm-wp";
+      el.className = w.home ? "sm-wp-home" : "sm-wp";
       el.style.setProperty("--c", w.color);
+      if (w.home) el.innerHTML = HOME_SVG;
       const label = document.createElement("span");
       label.className = "sm-wp-label";
       label.textContent = w.name;
       el.append(label);
-      const icon = L.divIcon({ html: el, className: "", iconSize: [16, 16], iconAnchor: [8, 8] });
-      const mk = L.marker(toLatLng(w.x + 0.5, w.z + 0.5), { icon, title: w.name, zIndexOffset: 1500, keyboard: false });
+      const size = w.home ? 22 : 16;
+      const icon = L.divIcon({ html: el, className: "", iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
+      const mk = L.marker(toLatLng(w.x + 0.5, w.z + 0.5), { icon, title: w.name, zIndexOffset: w.home ? 1600 : 1500, keyboard: false });
       mk.bindPopup(() => {
         const edit = document.createElement("button");
         edit.className = "btn text-[12px] py-1";
@@ -375,7 +420,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       const mk = L.marker(tip, { icon: PIN_ICON, draggable: true, autoPan: true, zIndexOffset: 2000, keyboard: false, title: "Pinned spot. Drag to move." });
       mk.on("dragend", () => {
         const b = blockAt(mk.getLatLng());
-        setPin(b);
+        setPinSaved(b);
         setGoto(`${b.x} ${b.z}`);
       });
       mk.bindPopup(() => {
@@ -383,7 +428,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
         const remove = document.createElement("button");
         remove.className = "btn text-[12px] py-1";
         remove.textContent = "Remove pin";
-        remove.onclick = () => setPin(null);
+        remove.onclick = () => setPinSaved(null);
         return popupContent("Pinned spot", cur.x, cur.z, [remove]);
       }, { closeButton: false });
       pinMarker.current = mk.addTo(m);
@@ -613,7 +658,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   function dropPinAndCenter(x: number, z: number) {
     const m = map.current;
     if (!m) return;
-    setPin({ x, z });
+    setPinSaved({ x, z });
     setGoto(`${x} ${z}`);
     m.setView(toLatLng(x + 0.5, z + 0.5), Math.max(m.getZoom(), PIN_MIN_ZOOM));
   }
@@ -635,14 +680,21 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     refreshStructures();
   }, [worldKey, layers.join(","), structureTypes, props.endShipsOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Spawn + strongholds (Overworld only).
+  // Spawn + strongholds in the Overworld, gateways in the End.
   useEffect(() => {
     const group = specialLayer.current;
     if (!group) return;
     group.clearLayers();
-    if (world.dim !== "overworld") return;
     let alive = true;
     const w = world;
+    if (w.dim === "end" && props.showGateways) {
+      api.endGateways(w).then((list) => {
+        if (alive) addGateways(group, list);
+      }).catch((e) => props.onNotify(`Couldn't find the End gateways: ${e}`));
+    }
+    if (w.dim !== "overworld") return () => {
+      alive = false;
+    };
     const savedSpawn = saved?.matches ? saved.info.spawn : null;
     if (showSpawn && savedSpawn) {
       group.addLayer(makeMarker("spawn", "World spawn", savedSpawn[0], savedSpawn[2], 1000));
@@ -660,12 +712,43 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     return () => {
       alive = false;
     };
-  }, [worldKey, showSpawn, showStrongholds, savedId, saved?.matches]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [worldKey, showSpawn, showStrongholds, props.showGateways, savedId, saved?.matches]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function makeMarker(kind: MarkerKind, title: string, x: number, z: number, zOffset = 0, extra: () => HTMLElement[] = () => []) {
-    const icon = L.divIcon({ html: markerHtml(kind), className: "", iconSize: [22, 22], iconAnchor: [11, 11] });
+  /** Each main-island gateway, numbered by the dragon kill that opens it, with
+   *  a faint line out to the outer gateway it leads to. */
+  function addGateways(group: L.LayerGroup, list: EndGateway[]) {
+    list.forEach((g, i) => {
+      const n = i + 1;
+      const opens = () => [textLine(`Opens after dragon kill ${n}. The portal is at Y 75.`)];
+      group.addLayer(makeMarker("gateway", `Gateway ${n}`, g.x, g.z, 800 - i, opens, { label: String(n) }));
+      if (!g.exit) return;
+      const [ex, ez, ground] = g.exit;
+      group.addLayer(L.polyline([toLatLng(g.x + 0.5, g.z + 0.5), toLatLng(ex + 0.5, ez + 0.5)], {
+        color: "#f0d6ff", weight: 1.5, opacity: 0.8, dashArray: "3 7", interactive: false,
+      }));
+      const about = () => [
+        textLine(`Where gateway ${n} leads. The gateway appears the first time someone goes through, floating near Y ${ground + 10}.`),
+        ...(g.builtIsland ? [textLine("There's no land here, so the game builds a small island for it.")] : []),
+      ];
+      // The /tp lands on the highest block, under the gateway rather than in it.
+      group.addLayer(makeMarker("gateway_exit", `Exit of gateway ${n}`, ex, ez, 700 - i, about, { y: ground + 2, label: String(n) }));
+    });
+  }
+
+  function textLine(text: string) {
+    const d = document.createElement("div");
+    d.className = "text-[12px] text-ash max-w-56";
+    d.textContent = text;
+    return d;
+  }
+
+  function makeMarker(
+    kind: MarkerKind, title: string, x: number, z: number, zOffset = 0,
+    extra: () => HTMLElement[] = () => [], opts: { y?: number; label?: string } = {},
+  ) {
+    const icon = L.divIcon({ html: markerHtml(kind, opts.label), className: "", iconSize: [22, 22], iconAnchor: [11, 11] });
     const mk = L.marker(toLatLng(x + 0.5, z + 0.5), { icon, title, zIndexOffset: zOffset, keyboard: false });
-    mk.bindPopup(() => popupContent(title, x, z, extra()), { closeButton: false, offset: [0, -6] });
+    mk.bindPopup(() => popupContent(title, x, z, extra(), opts.y ?? null), { closeButton: false, offset: [0, -6] });
     return mk;
   }
 
@@ -818,6 +901,35 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
           <button className="grid h-9 w-9 place-items-center hover:bg-stone" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>
             <Minus size={16} />
           </button>
+          {props.onView3D && (
+            <>
+              <div className="h-px bg-stone" />
+              <button
+                className="grid h-9 w-9 place-items-center hover:bg-stone"
+                aria-label="View in 3D"
+                title="View in 3D (the pin, or the middle of the map)"
+                onClick={() => {
+                  const at = pinRef.current ?? (() => { const c = map.current!.getCenter(); return { x: Math.round(c.lng), z: Math.round(-c.lat) }; })();
+                  props.onView3D?.(at.x, at.z);
+                }}
+              >
+                <Box size={16} />
+              </button>
+            </>
+          )}
+          {home && (
+            <>
+              <div className="h-px bg-stone" />
+              <button
+                className="grid h-9 w-9 place-items-center hover:bg-stone"
+                aria-label={`Go home (${home.name})`}
+                title={`Go home: ${home.name}`}
+                onClick={() => propsRef.current.onGoHome()}
+              >
+                <Home size={16} />
+              </button>
+            </>
+          )}
           <div className="h-px bg-stone" />
           <button
             className={`grid h-9 w-9 place-items-center ${marking ? "bg-lapis text-white hover:bg-lapis-hi" : "hover:bg-stone"}`}
@@ -917,7 +1029,12 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
             <button className="flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-ash hover:bg-slab hover:text-bone" onClick={() => copyTp(pin.x, pin.z)}>
               <Copy size={13} aria-hidden /> /tp
             </button>
-            <button className="grid h-7 w-7 place-items-center rounded-md text-ash hover:bg-slab hover:text-bone" aria-label="Remove pin" title="Remove pin" onClick={() => setPin(null)}>
+            {props.onView3D && (
+              <button className="flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-ash hover:bg-slab hover:text-bone" title="See the land around the pin in 3D" onClick={() => props.onView3D?.(pin.x, pin.z)}>
+                <Box size={13} aria-hidden /> 3D
+              </button>
+            )}
+            <button className="grid h-7 w-7 place-items-center rounded-md text-ash hover:bg-slab hover:text-bone" aria-label="Remove pin" title="Remove pin" onClick={() => setPinSaved(null)}>
               <X size={15} />
             </button>
           </span>

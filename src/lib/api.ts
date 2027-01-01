@@ -6,7 +6,7 @@ export type StructureKind =
   | "village" | "desert_pyramid" | "jungle_temple" | "swamp_hut" | "igloo" | "outpost"
   | "mansion" | "monument" | "ocean_ruin" | "shipwreck" | "buried_treasure" | "ruined_portal"
   | "ancient_city" | "trail_ruins" | "trial_chambers" | "abandoned_camp" | "ruined_portal_nether" | "fortress"
-  | "bastion" | "end_city";
+  | "bastion" | "end_city" | "end_gateway";
 
 /** Seeds travel as strings: JS numbers cannot hold 64-bit integers exactly. */
 export interface World {
@@ -16,7 +16,30 @@ export interface World {
   seed: string;
 }
 
-export interface VersionInfo { id: number; name: string; noise_based: boolean }
+/** `label` names the patch releases an entry covers too, such as "26.4 and 26.4.1". */
+export interface VersionInfo { id: number; name: string; label: string; noise_based: boolean }
+/** Spawners the seed decides: dungeon spawners depend on caves, so they aren't here. */
+export type Spawner = "blaze" | "silverfish" | "cave_spider" | "trial";
+export type NearbyTarget =
+  | { type: "biome"; id: number }
+  | { type: "structure"; kind: StructureKind }
+  | { type: "stronghold" }
+  | { type: "spawner"; spawner: Spawner };
+export interface Found { x: number; z: number; distance: number }
+
+/** The 3D view's grid: n×n samples `step` blocks apart from block (x0, z0). */
+export interface Terrain { x0: number; z0: number; step: number; n: number; heights: Int16Array; biomes: Uint8Array }
+export function readTerrain(buf: ArrayBuffer): Terrain {
+  const v = new DataView(buf);
+  const [x0, z0, step, n] = [0, 4, 8, 12].map((o) => v.getInt32(o, true));
+  const cells = n * n;
+  const heights = new Int16Array(cells);
+  for (let i = 0; i < cells; i++) heights[i] = v.getInt16(16 + i * 2, true);
+  const biomes = new Uint8Array(buf, 16 + cells * 2, cells);
+  return { x0, z0, step, n, heights, biomes };
+}
+/** A main-island End gateway. `exit` is the outer gateway's [x, z, ground y], null before 1.13. */
+export interface EndGateway { x: number; z: number; exit: [number, number, number] | null; builtIsland: boolean }
 export interface BiomeInfo { id: number; key: string; name: string; color: [number, number, number]; dimension: number }
 export interface StructureTypeInfo { kind: StructureKind; name: string; dim: Dim; regionBlocks: number }
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
@@ -90,6 +113,14 @@ export const api = {
   structures: (world: World, rect: Rect, kinds: StructureKind[]) =>
     invoke<KindResult[]>("get_structures", { world, rect, kinds }),
   strongholds: (world: World) => invoke<[number, number][]>("get_strongholds", { world }),
+  /** The five nearest; a newer search makes this one fail with "cancelled". */
+  findNearby: (world: World, target: NearbyTarget, x: number, z: number, y: number) =>
+    invoke<Found[]>("find_nearby", { world, target, x, z, y }),
+  cancelNearby: () => invoke<void>("cancel_nearby"),
+  /** Raw bytes; read with `readTerrain`. */
+  terrain3d: (world: World, x: number, z: number, size: number, y: number) =>
+    invoke<ArrayBuffer>("terrain_3d", { world, x, z, size, y }),
+  endGateways: (world: World) => invoke<EndGateway[]>("get_end_gateways", { world }),
   spawn: (world: World, exact: boolean) => invoke<[number, number]>("get_spawn", { world, exact }),
   exportPng: (world: World, rect: Rect, y: number, maxPx: number, path: string) =>
     invoke<[number, number, number]>("export_png", { world, rect, y, maxPx, path }),

@@ -67,6 +67,15 @@ extern "C" {
     pub fn sm_struct_viable(stype: c_int, g: *mut SmGen, block_x: c_int, block_z: c_int) -> c_int;
 
     pub fn sm_end_city_ship(seed: u64, block_x: c_int, block_z: c_int, ship_x: *mut c_int, ship_z: *mut c_int) -> c_int;
+    /// 20 gateways × [inner x, inner z, outer x, outer z, outer ground y, built island].
+    pub fn sm_terrain_heights(
+        mc: c_int, flags: u32, dim: c_int, seed: u64, x0: c_int, z0: c_int, w: c_int, h: c_int, step: c_int, out: *mut i16,
+    ) -> c_int;
+    pub fn sm_fortress_spawners(mc: c_int, seed: u64, block_x: c_int, block_z: c_int, out: *mut c_int, max: c_int) -> c_int;
+    pub fn sm_mineshafts(mc: c_int, seed: u64, cx0: c_int, cz0: c_int, cx1: c_int, cz1: c_int, out: *mut c_int, max: c_int) -> c_int;
+    pub fn sm_mineshaft_spiders(mc: c_int, seed: u64, block_x: c_int, block_z: c_int, out: *mut c_int, max: c_int) -> c_int;
+    pub fn sm_stronghold_portal(mc: c_int, seed: u64, block_x: c_int, block_z: c_int, x: *mut c_int, z: *mut c_int) -> c_int;
+    pub fn sm_end_gateways(mc: c_int, seed: u64, out: *mut c_int) -> c_int;
 
     pub fn sm_strongholds(g: *mut SmGen, max: c_int, out_x: *mut c_int, out_z: *mut c_int) -> c_int;
     pub fn sm_spawn(g: *const SmGen, exact: c_int, out_x: *mut c_int, out_z: *mut c_int);

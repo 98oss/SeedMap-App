@@ -17,6 +17,16 @@ export function loadArray<T>(key: string, fallback: T[]): T[] {
   }
 }
 
+/** A stored value as is (no merging with defaults), or `fallback`. */
+export function loadValue<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(`seedmap:${key}`);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function save(key: string, value: unknown) {
   try {
     localStorage.setItem(`seedmap:${key}`, JSON.stringify(value));

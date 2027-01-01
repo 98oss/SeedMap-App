@@ -22,10 +22,11 @@ impl McVersion {
     pub fn parse(s: &str) -> Result<Self> {
         let c = CString::new(s.trim()).map_err(|_| Error::UnknownVersion(s.into()))?;
         let id = unsafe { cubiomes_sys::sm_str_to_mc(c.as_ptr()) };
-        if id <= 0 {
-            return Err(Error::UnknownVersion(s.into()));
+        if id > 0 {
+            return Ok(McVersion(id));
         }
-        Ok(McVersion(id))
+        // Patch releases cubiomes doesn't list by name, such as "26.4.1".
+        Self::for_release(s).ok_or_else(|| Error::UnknownVersion(s.into()))
     }
 
     pub fn name(self) -> String {
@@ -46,6 +47,18 @@ impl McVersion {
                 n != "?" && !n.is_empty()
             })
             .collect()
+    }
+
+    /// Name for the version picker. Entries whose patch releases generate
+    /// identical worlds list them, so players can find the exact release
+    /// they play ("26.4 and 26.4.1").
+    pub fn label(self) -> String {
+        const PATCHES: &[(&str, &str)] = &[("26.4", "26.4.1")];
+        let name = self.name();
+        match PATCHES.iter().find(|(n, _)| *n == name) {
+            Some((_, last)) => format!("{name} and {last}"),
+            None => name,
+        }
     }
 
     pub fn is_noise_based(self) -> bool {
@@ -116,6 +129,8 @@ mod release_tests {
         let n = |s: &str| McVersion::for_release(s).map(|v| v.name());
         assert_eq!(n("26.1.2").as_deref(), Some("26.1"));
         assert_eq!(n("26.4.1").as_deref(), Some("26.4"));
+        assert_eq!(McVersion::parse("26.4").unwrap().label(), "26.4 and 26.4.1");
+        assert_eq!(McVersion::parse("26.4.1").unwrap(), McVersion::parse("26.4").unwrap());
         assert_eq!(n("26.4-snapshot-2").as_deref(), Some("26.4"));
         assert_eq!(n("1.21.10").as_deref(), Some("1.21.9"));
         assert_eq!(n("1.21.8").as_deref(), Some("1.21.6"));
